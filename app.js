@@ -47,11 +47,17 @@
     }
     const list = Array.from(forms).sort((a, b) => b.length - a.length);
     const re = new RegExp("\\b(" + list.map(f => f.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "gi");
-    return example.replace(re, "______");
+    return example.replace(re, (m) => m.charAt(0) + "_".repeat(Math.max(1, m.length - 1)));
   }
 
+  // 답이 영어 단어인 방법에서는 각 단어의 첫 글자를 항상 보여 줍니다.
   function underline(word) {
-    return word.split("").map(ch => ch === " " ? "  " : "_").join(" ");
+    return String(word).split(/(\s+|-)/).map(part => {
+      if (!part) return "";
+      if (/^\s+$/.test(part)) return "   ";
+      if (part === "-") return "-";
+      return part.split("").map((ch, i) => i === 0 ? ch : "_").join(" ");
+    }).join(" ");
   }
 
   function letterCount(word) {
@@ -364,15 +370,11 @@
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
       html += "<div class='blanks' id='blanks'>" + esc(underline(w.word)) + "</div>";
-      html += "<div class='hint' id='hint'></div>";
-      html += "<div class='row'><button class='big ghost' id='hintBtn'>첫 글자 힌트</button></div>";
     } else if (cm === "en2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.en) + "</div>";
       html += "<div class='example'>" + esc(blankExample(w.example, w.word)) + "</div>";
       html += "<div class='blanks'>" + esc(underline(w.word)) + "</div>";
-      html += "<div class='hint' id='hint'></div>";
-      html += "<div class='row'><button class='big ghost' id='hintBtn'>첫 글자 힌트</button></div>";
     } else {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='answer-word'>" + esc(w.word) + "</div>";
@@ -381,8 +383,6 @@
     html += "<div class='row'><button class='big primary' id='reveal'>정답 확인</button></div>";
     html = "<div class='timer' id='timerBox'><div class='timer-bar'><div class='timer-fill' id='timerFill'></div></div><div class='timer-sec' id='timerSec'></div></div>" + html;
     $("card").innerHTML = html;
-    const hb = $("hintBtn");
-    if (hb) hb.onclick = () => { $("hint").textContent = "첫 글자: " + w.word.charAt(0); };
     const sq = $("speakQ");
     if (sq) sq.onclick = () => speak(w.word);
     $("reveal").onclick = () => { stopTimer(); renderAnswer(false); };
