@@ -21,12 +21,15 @@
   // ============================
   // ======================================================
 
+  const READ_PASS_STREAK = 2; // 읽기에서 이만큼 연속으로 맞으면 쓰기로 넘어갑니다
   const MODES = {
     ko2en: "한글뜻→영어단어",
     en2en: "영어 뜻→영어단어",
     en2ko: "영어단어→한글뜻",
+    readKo2en: "한글뜻→영어단어",
     book: "책 문제"
   };
+  const STAGES = { read: "읽기", write: "쓰기", book: "책 문제" };
 
   const $ = (id) => document.getElementById(id);
   function esc(s) {
@@ -84,7 +87,10 @@
   function timerSeconds(m, w) {
     const speed = TIMER.speeds[S.getSettings().speed] || 1;
     let t;
-    if (m === "ko2en") {
+    if (m === "readKo2en") {
+      // 읽기의 한글뜻→영어단어는 말하기라서, 영어 단어 글자 수로 말하기 시간을 잡습니다.
+      t = Math.min(TIMER.speak.max, Math.max(TIMER.speak.min, Math.ceil(TIMER.speak.base + TIMER.speak.perSyllable * letterCount(w.word))));
+    } else if (m === "ko2en") {
       t = Math.max(TIMER.write.min, Math.ceil(TIMER.write.base + TIMER.write.perLetter * letterCount(w.word)));
     } else if (m === "en2en") {
       const words = readWordCount(w.en) + readWordCount(blankExample(w.example, w.word));
@@ -135,15 +141,30 @@
     });
     unitBox.innerHTML = html;
 
-    const modeInfo = {
-      ko2en: "한글 뜻을 보고 영어 단어를 떠올려요",
-      en2en: "영어 뜻과 빈칸 예문을 보고 단어를 떠올려요",
-      en2ko: "영어 단어를 보고 한글 뜻을 떠올려요",
-      book: "책 연습 문제를 골라서 풀어요"
-    };
-    modeBox.innerHTML = Object.keys(MODES).map(m =>
-      "<label class='check mode-check'><input type='checkbox' name='mode' value='" + m + "'><span>" + esc(MODES[m]) + "<small>" + modeInfo[m] + "</small></span></label>"
-    ).join("");
+    function passLabel(u) {
+      const n = S.countPassed(u.id, (u.words || []).map(w => w.word));
+      return "쓰기 가능 " + n + "/" + (u.words || []).length;
+    }
+    Array.from(unitBox.querySelectorAll("label.check")).forEach(lab => {
+      const inp = lab.querySelector("input");
+      const u = byId(inp.value);
+      if (!u || u.kind !== "unit") return;
+      const sm = lab.querySelector("small");
+      if (sm) sm.textContent=""; sm.append(document.createTextNode("단어 " + (u.words || []).length + "개")); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
+    });
+
+    modeBox.innerHTML =
+      "<label class='check mode-check'><input type='radio' name='stage' value='read'><span>읽기<small>소리 내어 말하고 스스로 확인해요</small></span></label>" +
+      "<div class='subchecks' id='readDirs'>" +
+      "<label class='check'><input type='checkbox' name='readDir' value='en2ko' checked><span>영어단어→한글뜻</span></label>" +
+      "<label class='check'><input type='checkbox' name='readDir' value='ko2en' checked><span>한글뜻→영어단어</span></label>" +
+      "</div>" +
+      "<label class='check mode-check'><input type='radio' name='stage' value='write'><span>쓰기<small>종이에 영어 단어를 써요. 읽기를 통과한 단어만 나와요</small></span></label>" +
+      "<div class='subchecks' id='writeDirs'>" +
+      "<label class='check'><input type='checkbox' name='writeDir' value='ko2en' checked><span>한글뜻→영어단어</span></label>" +
+      "<label class='check'><input type='checkbox' name='writeDir' value='en2en' checked><span>영어 뜻→영어단어</span></label>" +
+      "</div>" +
+      "<label class='check mode-check'><input type='radio' name='stage' value='book'><span>책 문제<small>책 연습 문제를 골라서 풀어요</small></span></label>";
 
     const sc = $("shortcuts");
     if (sc) {
@@ -151,9 +172,16 @@
     }
 
     const unitInputs = () => Array.from(document.querySelectorAll("input[name=unit]"));
-    const modeInputs = () => Array.from(document.querySelectorAll("input[name=mode]"));
-    const CARD_MODE_IDS = ["ko2en", "en2en", "en2ko"];
-    const currentModes = () => modeInputs().filter(i => i.checked).map(i => i.value);
+    const modeInputs = () => Array.from(document.querySelectorAll("input[name=stage]"));
+    const currentStage = () => { const i = modeInputs().find(x => x.checked); return i ? i.value : null; };
+    const checkedDirs = (name) => Array.from(document.querySelectorAll("input[name=" + name + "]:checked")).map(i => i.value);
+    const currentModes = () => {
+      const st = currentStage();
+      if (st === "book") return ["book"];
+      if (st === "read") return checkedDirs("readDir").map(d => d === "ko2en" ? "readKo2en" : "en2ko");
+      if (st === "write") return checkedDirs("writeDir");
+      return [];
+    };
     const currentMode = () => { const ms = currentModes(); return ms.length ? ms.join(",") : null; };
 
     function saveSel() {
@@ -161,6 +189,9 @@
         units: unitInputs().filter(i => i.checked).map(i => i.value),
         mode: currentMode(),
         modes: currentModes(),
+        stage: currentStage(),
+        readDirs: checkedDirs("readDir"),
+        writeDirs: checkedDirs("writeDir"),
         order: ($("orderSel") && $("orderSel").value) || "order"
       };
       S.setSelection(sel);
@@ -169,7 +200,8 @@
     function refresh() {
       const modes = currentModes();
       const mode = currentMode();
-      const book = modes.indexOf("book") >= 0;
+      const stage = currentStage();
+      const book = stage === "book";
       reviews.forEach(u => {
         const inp = document.querySelector("input[name=unit][value='" + u.id + "']");
         const lab = inp.closest("label");
@@ -193,10 +225,31 @@
       const wordUnits = chosen.filter(id => byId(id) && byId(id).kind === "unit");
       let msg = "";
       if (!chosen.length) msg = "단원을 하나 이상 골라 주세요.";
-      else if (!modes.length) msg = "공부 방법을 하나 이상 골라 주세요.";
-      else if (mode !== "book" && !wordUnits.length) msg = "이 방법은 단어가 있는 단원을 골라야 해요.";
+      else if (!stage) msg = "공부 방법을 하나 골라 주세요.";
+      else if (stage === "read" && !checkedDirs("readDir").length) msg = "읽기 방향을 하나 이상 골라 주세요.";
+      else if (stage === "write" && !checkedDirs("writeDir").length) msg = "쓰기 방향을 하나 이상 골라 주세요.";
+      else if (stage !== "book" && !wordUnits.length) msg = "이 방법은 단어가 있는 단원을 골라야 해요.";
+      else if (stage === "write" && wordUnits.length) {
+        const passed = wordUnits.reduce((n, id) => {
+          const u = byId(id);
+          return n + S.countPassed(id, (u.words || []).map(w => w.word));
+        }, 0);
+        if (!passed) msg = "읽기에서 2번 연속 맞힌 단어가 아직 없어요";
+      }
       $("startBtn").disabled = !!msg;
-      $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + modes.map(m => MODES[m]).join(", "));
+      Array.from(unitBox.querySelectorAll("input[name=unit]")).forEach(inp => {
+        const u = byId(inp.value);
+        if (!u || u.kind !== "unit") return;
+        const sm = inp.closest("label").querySelector("small");
+        if (sm) sm.textContent=""; sm.append(document.createTextNode("단어 " + (u.words || []).length + "개")); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
+      });
+      Array.from(modeBox.querySelectorAll(".mode-check")).forEach(lab => {
+        lab.classList.toggle("selected", lab.querySelector("input").checked);
+      });
+      $("readDirs").classList.toggle("hidden", stage !== "read");
+      $("writeDirs").classList.toggle("hidden", stage !== "write");
+      const chosenLabel = stage === "book" ? STAGES.book : (STAGES[stage] + " · " + modes.map(m => MODES[m]).join(", "));
+      $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + chosenLabel);
       saveSel();
     }
 
@@ -205,7 +258,19 @@
       const set = new Set((sel.units || []).map(String));
       unitInputs().forEach(i => { i.checked = set.has(i.value); });
       const savedModes = Array.isArray(sel.modes) ? sel.modes : String(sel.mode || "").split(",");
-      if (savedModes.some(m => MODES[m])) modeInputs().forEach(i => { i.checked = savedModes.indexOf(i.value) >= 0; });
+      let stage = sel.stage;
+      if (!stage) {
+        if (savedModes.indexOf("book") >= 0) stage = "book";
+        else if (savedModes.indexOf("readKo2en") >= 0 || (savedModes.indexOf("en2ko") >= 0 && savedModes.indexOf("ko2en") < 0 && savedModes.indexOf("en2en") < 0)) stage = "read";
+        else if (savedModes.some(m => m === "ko2en" || m === "en2en" || m === "en2ko")) stage = "write";
+      }
+      if (stage) modeInputs().forEach(i => { i.checked = i.value === stage; });
+      if (Array.isArray(sel.readDirs) && sel.readDirs.length) {
+        document.querySelectorAll("input[name=readDir]").forEach(i => { i.checked = sel.readDirs.indexOf(i.value) >= 0; });
+      }
+      if (Array.isArray(sel.writeDirs) && sel.writeDirs.length) {
+        document.querySelectorAll("input[name=writeDir]").forEach(i => { i.checked = sel.writeDirs.indexOf(i.value) >= 0; });
+      }
       if (sel.order && $("orderSel")) $("orderSel").value = sel.order === "shuffle" ? "shuffle" : "order";
     }
 
@@ -219,20 +284,19 @@
       const set = new Set(ids);
       unitInputs().forEach(i => { i.checked = set.has(i.value); });
       if (q.get("mode")) {
-        const qm = q.get("mode").split(",").map(x => x.trim()).filter(x => MODES[x]);
-        if (qm.length) modeInputs().forEach(i => { i.checked = qm.indexOf(i.value) >= 0; });
+        const qm = q.get("mode").split(",").map(x => x.trim()).filter(x => MODES[x] || STAGES[x]);
+        if (qm.length) {
+          const st = qm.indexOf("book") >= 0 ? "book" :
+            (qm.indexOf("read") >= 0 || qm.indexOf("readKo2en") >= 0 || (qm.indexOf("en2ko") >= 0 && qm.indexOf("ko2en") < 0 && qm.indexOf("en2en") < 0) ? "read" : "write");
+          modeInputs().forEach(i => { i.checked = i.value === st; });
+        }
       }
       else if (ids.length && ids.every(id => byId(id) && byId(id).kind !== "unit")) modeInputs().forEach(i => { i.checked = i.value === "book"; });
     }
 
     unitInputs().forEach(i => { i.addEventListener("change", refresh); });
-    modeInputs().forEach(i => {
-      i.addEventListener("change", () => {
-        if (i.checked && i.value === "book") modeInputs().forEach(o => { if (o.value !== "book") o.checked = false; });
-        if (i.checked && i.value !== "book") modeInputs().forEach(o => { if (o.value === "book") o.checked = false; });
-        refresh();
-      });
-    });
+    modeInputs().forEach(i => { i.addEventListener("change", refresh); });
+    Array.from(document.querySelectorAll("input[name=readDir], input[name=writeDir]")).forEach(i => i.addEventListener("change", refresh));
     if ($("orderSel")) $("orderSel").addEventListener("change", refresh);
     Array.from(document.querySelectorAll(".group-toggle")).forEach(btn => {
       btn.onclick = () => {
@@ -253,9 +317,9 @@
       const chosen = unitInputs().filter(i => i.checked).map(i => i.value);
       const modes = currentModes();
       const mode = currentMode();
-      if (!chosen.length || !modes.length) return;
+      if (!chosen.length || !modes.length || $("startBtn").disabled) return;
       saveSel();
-      let url = "study.html?units=" + chosen.map(encodeURIComponent).join(",") + "&mode=" + modes.map(encodeURIComponent).join(",");
+      let url = "study.html?units=" + chosen.map(encodeURIComponent).join(",") + "&mode=" + modes.map(encodeURIComponent).join(",") + "&stage=" + encodeURIComponent(currentStage() || "");
       if (modes.indexOf("book") >= 0 && $("orderSel") && $("orderSel").value === "shuffle") url += "&order=shuffle";
       location.href = url;
     };
@@ -269,6 +333,7 @@
       tbox.querySelectorAll("input[name=timerSpeed]").forEach(i => i.addEventListener("change", () => S.setSettings({ speed: i.value })));
     }
 
+    document.addEventListener("kew-records-synced", refresh);
     refresh();
   }
 
@@ -277,15 +342,35 @@
   let cardModes = [];
   let WORDS = [];
   let mixed = false;
+  let stage = "";
 
   function initStudy() {
     const q = new URLSearchParams(location.search);
     const ids = (q.get("units") || "").split(",").map(s => s.trim()).filter(Boolean);
     const requested = (q.get("mode") || "").split(",").map(x => x.trim()).filter(Boolean);
-    mode = requested.indexOf("book") >= 0 ? "book" : (requested.filter(x => x === "ko2en" || x === "en2en" || x === "en2ko")[0] || null);
+    const stageQ = q.get("stage") || "";
     cardModes = [];
-    ["ko2en", "en2en", "en2ko"].forEach(m => { if (requested.indexOf(m) >= 0 && cardModes.indexOf(m) < 0) cardModes.push(m); });
-    if (mode !== "book" && cardModes.length) mode = cardModes[0];
+    stage = stageQ;
+    if (requested.indexOf("book") >= 0 || stageQ === "book") {
+      stage = "book";
+      mode = "book";
+    } else {
+      if (!stage) {
+        if (requested.indexOf("readKo2en") >= 0) stage = "read";
+        else if (requested.indexOf("en2ko") >= 0 && requested.indexOf("ko2en") < 0 && requested.indexOf("en2en") < 0) stage = "read";
+        else stage = "write";
+      }
+      if (stage === "read") {
+        if (requested.indexOf("en2ko") >= 0) cardModes.push("en2ko");
+        if (requested.indexOf("readKo2en") >= 0 || requested.indexOf("ko2en") >= 0) cardModes.push("readKo2en");
+        if (!cardModes.length) cardModes = ["en2ko", "readKo2en"];
+      } else {
+        stage = "write";
+        ["ko2en", "en2en"].forEach(m => { if (requested.indexOf(m) >= 0) cardModes.push(m); });
+        if (!cardModes.length) cardModes = ["ko2en", "en2en"];
+      }
+      mode = cardModes[0];
+    }
     selected = [];
     ids.forEach(id => { const u = byId(id); if (u && !selected.includes(u)) selected.push(u); });
     selected.sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b));
@@ -301,7 +386,7 @@
     if (mode !== "book") selected = selected.filter(u => u.kind === "unit");
     mixed = selected.length > 1;
     $("studyTitle").textContent = selected.map(u => u.label).join(" + ");
-    const modeLabel = mode === "book" ? MODES.book : cardModes.map(m => MODES[m]).join(", ");
+    const modeLabel = mode === "book" ? MODES.book : (STAGES[stage] + " · " + cardModes.map(m => MODES[m]).join(", "));
     $("studySub").textContent = modeLabel;
     document.title = selected.map(u => u.label).join(", ") + " · " + modeLabel + " · KEW 단어카드";
 
@@ -310,8 +395,14 @@
     } else {
       WORDS = [];
       selected.forEach(u => (u.words || []).forEach(w => {
+        if (stage === "write" && !S.getPass(u.id, w.word).passed) return;
         cardModes.forEach(cm => WORDS.push(Object.assign({ unit: u.id, label: u.label, cardMode: cm }, w)));
       }));
+      if (stage === "write" && !WORDS.length) {
+        $("badSel").classList.remove("hidden");
+        $("badSel").querySelector(".prompt").textContent = "읽기에서 2번 연속 맞힌 단어가 아직 없어요";
+        return;
+      }
       startCards();
     }
   }
@@ -345,7 +436,7 @@
   let roundState = null;
 
   function roundKey() {
-    return selected.map(u => u.id).join(",") + "|" + cardModes.join("+");
+    return (stage || "") + "|" + selected.map(u => u.id).join(",") + "|" + cardModes.join("+");
   }
   function wordId(w) { return w.unit + ":" + w.word; }
   function weightOf(unit, mode, word) {
@@ -507,7 +598,7 @@
       }
       if (!placed) deck.splice(i, 0, key);
     }
-    return { n: n, queue: deck, index: 0, prevLast: prevLast };
+    return { n: n, queue: deck, index: 0, prevLast: prevLast, knownWords: uniqueWords().map(w => wordId(w)) };
   }
 
   function saveRound() {
@@ -519,6 +610,21 @@
     const saved = S.getRoundState(roundKey());
     if (saved && saved.queue && saved.queue.length && saved.index < saved.queue.length && saved.queue.every(k => findCard(k))) {
       roundState = saved;
+      // 쓰기를 이어갈 때, 그 사이 읽기를 새로 통과한 단어를 이번 라운드 끝에 추가합니다.
+      if (stage === "write") {
+        const known = saved.knownWords || saved.queue.map(k => k.split(":").slice(0, 2).join(":"));
+        let added = false;
+        uniqueWords().forEach(w => {
+          const id = w.unit + ":" + w.word;
+          if (known.indexOf(id) >= 0) return;
+          const cm = chooseMode(w.unit, w.word);
+          saved.queue.push(w.unit + ":" + w.word + ":" + cm);
+          known.push(id);
+          added = true;
+        });
+        saved.knownWords = known;
+        if (added) saveRound();
+      }
       return;
     }
     const prev = saved && saved.queue && saved.queue.length ? { n: saved.n, queue: saved.queue, prevLast: saved.queue[saved.queue.length - 1] } : saved;
@@ -540,13 +646,42 @@
     renderStats();
   }
 
+  // 표시용 집계. 틀림 = 오답 + 시간초과. 미응답은 별도입니다.
+  function outcomeText(correct, wrong, timeout, unanswered) {
+    correct = Number(correct) || 0;
+    wrong = Number(wrong) || 0;
+    timeout = Number(timeout) || 0;
+    unanswered = Number(unanswered) || 0;
+    return "맞음 " + correct + " · 틀림 " + (wrong + timeout) + " (오답 " + wrong + " · 시간초과 " + timeout + ") · 미응답 " + unanswered;
+  }
+  function testOutcome(t) {
+    const correct = Number(t.correct != null ? t.correct : t.score) || 0;
+    const wrong = Number(t.wrong) || 0;
+    const timeout = Number(t.timeout) || 0;
+    const unanswered = Number(t.unanswered) || 0;
+    const total = correct + wrong + timeout;
+    return {
+      correct: correct, total: total,
+      percent: total ? Math.round(correct / total * 100) : null,
+      text: outcomeText(correct, wrong, timeout, unanswered)
+    };
+  }
+  function outcomeDetail(r, cols) {
+    const wrong = r.wrong || 0, timeout = r.timeout || 0, unanswered = r.unanswered || 0;
+    if (!wrong && !timeout && !unanswered) return "";
+    return "<tr class='outcome-detail" + (wrong ? " had-wrong" : "") + "'><td colspan='" + cols + "'>" +
+      "<span>오답 " + Math.max(0, wrong - timeout) + "</span> · <span>시간초과 " + timeout + "</span> · <span>미응답 " + unanswered + "</span></td></tr>";
+  }
+
   function renderStats() {
-    let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + " · 시간 초과 " + (session.timeout || 0) + " · 미응답 " + (session.unanswered || 0) + "</div>";
+    let html = "<div class='stats'>이번 연습: " + session.done + "장 · " + outcomeText(session.correct, session.wrong, session.timeout, session.unanswered) + "</div>";
     const multiMode = cardModes.length > 1;
-    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + (multiMode ? "<th>방법</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th></tr>";
+    const cols = 3 + (mixed ? 1 : 0) + (multiMode ? 1 : 0);
+    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + (multiMode ? "<th>방법</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th></tr>";
     WORDS.forEach(w => {
       const r = recOf(w.unit, w.cardMode, w.word);
-      html += "<tr>" + (mixed ? "<td>" + esc(w.label) + "</td>" : "") + (multiMode ? "<td>" + esc(MODES[w.cardMode]) + "</td>" : "") + "<td>" + esc(w.word) + "</td><td>" + (r.correct || 0) + "</td><td>" + (r.wrong || 0) + "</td><td>" + (r.timeout || 0) + "</td></tr>";
+      html += "<tr" + ((r.wrong || r.unanswered) ? " class='has-detail'" : "") + ">" + (mixed ? "<td>" + esc(w.label) + "</td>" : "") + (multiMode ? "<td>" + esc(MODES[w.cardMode]) + "</td>" : "") + "<td>" + esc(w.word) + "</td><td>" + (r.correct || 0) + "</td><td>" + (r.wrong || 0) + "</td></tr>";
+      html += outcomeDetail(r, cols);
     });
     html += "</table></details>";
     $("stats").innerHTML = html;
@@ -581,6 +716,9 @@
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
       html += "<div class='blanks' id='blanks'>" + esc(underline(w.word)) + "</div>";
+    } else if (cm === "readKo2en") {
+      html += "<div class='pos'>" + esc(w.pos) + "</div>";
+      html += "<div class='prompt'>" + esc(w.ko) + "</div>";
     } else if (cm === "en2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.en) + "</div>";
@@ -710,18 +848,27 @@
       rec.correct = (rec.correct || 0) + 1;
       rec.weight = Math.max(0.1, (rec.weight || 1) / 2);
       session.correct += 1;
+    } else if (unanswered) {
+      // 미응답은 맞음/틀림이 아니며 비중과 읽기 연속 횟수를 바꾸지 않습니다.
+      rec.unanswered = (rec.unanswered || 0) + 1;
+      session.unanswered = (session.unanswered || 0) + 1;
     } else {
       rec.wrong = (rec.wrong || 0) + 1;
       rec.weight = Math.min(2, Math.max(1, (rec.weight || 1) * 2));
       session.wrong += 1;
-      if (unanswered) {
-        rec.unanswered = (rec.unanswered || 0) + 1;
-        session.unanswered = (session.unanswered || 0) + 1;
-      }
     }
     S.saveWord(current.unit, current.cardMode, current.word, rec);
+    if (stage === "read" && (timedOut || !unanswered)) {
+      const ps = S.getPass(current.unit, current.word);
+      if (timedOut || !ok) {
+        if (!ps.passed) S.setPass(current.unit, current.word, { passed: false, streak: 0 });
+      } else {
+        const streak = (ps.streak || 0) + 1;
+        S.setPass(current.unit, current.word, { passed: ps.passed || streak >= READ_PASS_STREAK, streak: streak });
+      }
+    }
     session.done += 1;
-    if (timedOut || !ok) {
+    if (timedOut || (!ok && !unanswered)) {
       session.missed.push({ unit: current.unit, label: current.label, word: current.word, ko: current.ko, mode: current.cardMode });
     }
     if (session.done >= TEST_LENGTH) {
@@ -747,16 +894,18 @@
     const correct = session.correct;
     const timeout = session.timeout || 0;
     const unanswered = session.unanswered || 0;
-    const wrongAll = session.wrong || 0;
-    const missedOnly = Math.max(0, wrongAll - unanswered);
+    const missedOnly = session.wrong || 0;
     const total = TEST_LENGTH;
-    const percent = Math.round(correct / total * 100);
+    const answered = correct + missedOnly + timeout;
+    const percent = answered ? Math.round(correct / answered * 100) : null;
     const result = {
       id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
       at: new Date().toISOString(),
       units: selected.map(u => u.id),
       unitLabels: selected.map(u => u.label),
       modes: cardModes.slice(),
+      stage: stage,
+      stageLabel: STAGES[stage] || "",
       score: correct,
       total: total,
       percent: percent,
@@ -824,8 +973,9 @@
   function renderResult(result) {
     let html = "<div class='timer result-timer' id='resultTimerBox'><div class='timer-bar'><div class='timer-fill' id='resultTimerFill'></div></div><div class='timer-sec' id='resultTimerSec'></div></div>";
     html += "<div class='section'>테스트 결과</div>";
-    html += "<div class='result-score'>" + result.score + "/" + result.total + " <span>" + result.percent + "%</span></div>";
-    html += "<div class='result-counts'>맞음 " + result.correct + " · 틀림 " + result.wrong + " · 시간 초과 " + result.timeout + " · 미응답 " + result.unanswered + "</div>";
+    const score = testOutcome(result);
+    html += "<div class='result-score'>" + score.correct + "/" + score.total + " <span>" + (score.percent == null ? "—" : score.percent + "%") + "</span></div>";
+    html += "<div class='result-counts'>" + score.text + "</div>";
     html += "<div class='missed-title'>틀린 단어</div>";
     if (!result.missed.length) html += "<p class='missed-empty'>틀린 단어가 없어요.</p>";
     else {
@@ -847,17 +997,6 @@
   function startCards() {
     $("quiz").classList.remove("hidden");
     session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
-    $("reset").onclick = () => {
-      const names = selected.map(u => u.label).join(", ");
-      const modeNames = cardModes.map(m => MODES[m]).join(", ");
-      if (confirm(names + "의 '" + modeNames + "' 기록을 지울까요?")) {
-        selected.forEach(u => cardModes.forEach(m => S.reset({ type: "unitMode", unit: u.id, mode: m })));
-        S.clearRoundStates();
-        roundState = null;
-        session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
-        nextCard();
-      }
-    };
     nextCard();
     window.KEWRound = {
       constants: { WEAK_WEIGHT: WEAK_WEIGHT, KNOWN_WEIGHT: KNOWN_WEIGHT, KNOWN_EVERY: KNOWN_EVERY, KNOWN_MAX_GAP: KNOWN_MAX_GAP, MIN_SPACING: MIN_SPACING, MIN_ROUND: MIN_ROUND },
@@ -990,7 +1129,7 @@
   function initRecords() {
     const root = $("recordsRoot");
     let sortWrong = true;
-    const cardModes = ["ko2en", "en2en", "en2ko"];
+    const cardModes = ["en2ko", "readKo2en", "ko2en", "en2en"];
 
     function fmtScore(x) { return x ? x.score + " / " + x.total : "-"; }
     function fmtTime(t) {
@@ -1012,10 +1151,12 @@
         html += "<ul class='test-list'>";
         tests.forEach(t => {
           const units = (t.unitLabels || t.units || []).join(", ");
-          const modes = (t.modes || []).map(m => MODES[m] || m).join(", ");
+          const inferred = t.stageLabel || ((t.modes || []).indexOf("readKo2en") >= 0 || ((t.modes || []).indexOf("en2ko") >= 0 && (t.modes || []).indexOf("ko2en") < 0 && (t.modes || []).indexOf("en2en") < 0) ? "읽기" : "쓰기");
+          const modes = inferred + " · " + (t.modes || []).map(m => MODES[m] || m).join(", ");
           const missed = (t.missed || []).map(m => m.word + " " + m.ko).join(", ");
           html += "<li><div><b>" + esc(fmtTime(t.at)) + "</b> · " + esc(units) + " · " + esc(modes) + "</div>";
-          html += "<div>" + t.score + "/" + t.total + " (" + t.percent + "%) · 맞음 " + t.correct + " · 틀림 " + t.wrong + " · 시간 초과 " + t.timeout + " · 미응답 " + t.unanswered + "</div>";
+          const score = testOutcome(t);
+          html += "<div class='test-counts'><b>" + score.correct + "/" + score.total + " (" + (score.percent == null ? "—" : score.percent + "%") + ")</b><br>" + score.text + "</div>";
           html += "<div class='test-missed'>틀린 단어: " + (missed ? esc(missed) : "없음") + "</div></li>";
         });
         html += "</ul>";
@@ -1027,22 +1168,30 @@
         html += "<div class='pick-head'><h2>" + esc(u.label) + "</h2><button class='smallbtn ghost reset-unit' data-unit='" + esc(u.id) + "'>이 단원 기록 초기화</button></div>";
 
         if (u.kind === "unit") {
-          cardModes.forEach(m => {
-            const st = S.getCardUnit(u.id, m);
-            let rows = (u.words || []).map(w => {
-              const r = st.words[w.word] || { weight: 1, correct: 0, wrong: 0 };
-              return { word: w.word, correct: r.correct || 0, wrong: r.wrong || 0, timeout: r.timeout || 0, weight: r.weight == null ? 1 : r.weight };
+          const passedN = S.countPassed(u.id, (u.words || []).map(w => w.word));
+          html += "<p class='sub'>쓰기 가능 " + passedN + "/" + (u.words || []).length + "</p>";
+          [["읽기", ["en2ko", "readKo2en"]], ["쓰기", ["ko2en", "en2en"]]].forEach(group => {
+            html += "<h3 class='stage-head'>" + group[0] + "</h3>";
+            group[1].forEach(m => {
+              const st = S.getCardUnit(u.id, m);
+              let rows = (u.words || []).map(w => {
+                const r = st.words[w.word] || { weight: 1, correct: 0, wrong: 0 };
+                return { word: w.word, correct: r.correct || 0, wrong: r.wrong || 0, timeout: r.timeout || 0, unanswered: r.unanswered || 0, weight: r.weight == null ? 1 : r.weight, passed: !!S.getPass(u.id, w.word).passed };
+              });
+              const tc = rows.reduce((a, r) => a + r.correct, 0);
+              const tw = rows.reduce((a, r) => a + r.wrong, 0);
+              const tt = rows.reduce((a, r) => a + r.timeout, 0);
+              const tu = rows.reduce((a, r) => a + r.unanswered, 0);
+              if (sortWrong) rows = rows.map((r, i) => [r, i]).sort((a, b) => (b[0].wrong - a[0].wrong) || (a[1] - b[1])).map(x => x[0]);
+              html += "<details class='rec-mode'" + (tc + tw + tu ? " open" : "") + "><summary><span class='mode-summary-name'>" + esc(MODES[m]) + "</span><span class='outcome-summary'>" + outcomeText(tc, Math.max(0, tw - tt), tt, tu) + "</span></summary>";
+              html += "<table class='wordstats outcome-table records-outcomes'><colgroup><col class='col-pass'><col class='col-word'><col class='col-count'><col class='col-count'><col class='col-weight'></colgroup><tr><th>통과</th><th>단어</th><th>맞음</th><th>틀림</th><th>비중</th></tr>";
+              rows.forEach(r => {
+                const detail = outcomeDetail(r, 5);
+                html += "<tr class='" + (r.wrong ? "had-wrong " : "") + (detail ? "has-detail" : "") + "'><td>" + (r.passed ? "✓" : "") + "</td><td>" + esc(r.word) + "</td><td>" + r.correct + "</td><td>" + r.wrong + "</td><td>" + (Math.round(r.weight * 100) / 100) + "</td></tr>";
+                html += detail;
+              });
+              html += "</table><div class='row'><button class='smallbtn ghost reset-um' data-unit='" + esc(u.id) + "' data-mode='" + m + "'>이 방법 기록 초기화</button></div></details>";
             });
-            const tc = rows.reduce((a, r) => a + r.correct, 0);
-            const tw = rows.reduce((a, r) => a + r.wrong, 0);
-            const tt = rows.reduce((a, r) => a + r.timeout, 0);
-            if (sortWrong) rows = rows.map((r, i) => [r, i]).sort((a, b) => (b[0].wrong - a[0].wrong) || (a[1] - b[1])).map(x => x[0]);
-            html += "<details class='rec-mode'" + (tc + tw ? " open" : "") + "><summary>" + esc(MODES[m]) + " · 맞음 " + tc + " · 틀림 " + tw + " · 시간 초과 " + tt + "</summary>";
-            html += "<table class='wordstats'><tr><th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th><th>나올 비중</th></tr>";
-            rows.forEach(r => {
-              html += "<tr" + (r.wrong ? " class='had-wrong'" : "") + "><td>" + esc(r.word) + "</td><td>" + r.correct + "</td><td>" + r.wrong + "</td><td>" + r.timeout + "</td><td>" + (Math.round(r.weight * 100) / 100) + "</td></tr>";
-            });
-            html += "</table><div class='row'><button class='smallbtn ghost reset-um' data-unit='" + esc(u.id) + "' data-mode='" + m + "'>이 방법 기록 초기화</button></div></details>";
           });
         }
 
@@ -1050,7 +1199,12 @@
         const qs = u.exercises || [];
         let answered = 0;
         qs.forEach((q, i) => { if (bk.questions && bk.questions[u.id + ":" + i]) answered++; });
-        html += "<details class='rec-mode'" + (bk.attempts || answered ? " open" : "") + "><summary>책 문제 · 최고 " + fmtScore(bk.best) + " · 최근 " + fmtScore(bk.last) + " · " + (bk.attempts || 0) + "번 풂</summary>";
+        let bookCorrect = 0, bookWrong = 0;
+        qs.forEach((q, i) => {
+          const r = bk.questions && bk.questions[u.id + ":" + i];
+          if (r) { bookCorrect += r.correct || 0; bookWrong += r.wrong || 0; }
+        });
+        html += "<details class='rec-mode'" + (bk.attempts || answered ? " open" : "") + "><summary>책 문제 · 맞음 " + bookCorrect + " · 틀림 " + bookWrong + " · 최고 " + fmtScore(bk.best) + " · 최근 " + fmtScore(bk.last) + " · " + (bk.attempts || 0) + "번 풂</summary>";
         html += "<table class='wordstats'><tr><th>문제</th><th>맞음</th><th>틀림</th><th>마지막</th></tr>";
         let list = qs.map((q, i) => {
           const r = (bk.questions && bk.questions[u.id + ":" + i]) || { correct: 0, wrong: 0, last: null };
@@ -1085,6 +1239,7 @@
       });
     }
     render();
+    document.addEventListener("kew-records-synced", render);
   }
 
   document.addEventListener("DOMContentLoaded", () => {

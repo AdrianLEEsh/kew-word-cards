@@ -79,7 +79,7 @@
 
   const BLOB_KEY = "kew-cards-records-v2";
   const LEARNER_KEY = "kew-cards-learner";
-  const CARD_MODES = ["ko2en", "en2en", "en2ko"];
+  const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en"];
 
   function now() { return new Date().toISOString(); }
   function learnerName() {
@@ -87,7 +87,7 @@
   }
 
   function emptyBlob() {
-    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, rounds: {}, tests: [], selection: null, resets: [] };
+    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, rounds: {}, tests: [], passes: {}, selection: null, resets: [] };
   }
 
   function readBlob() {
@@ -101,6 +101,7 @@
           b.lastCard = b.lastCard || {};
           b.rounds = b.rounds || {};
           b.tests = b.tests || [];
+          b.passes = b.passes || {};
           b.resets = b.resets || [];
           if (!b.learner) b.learner = learnerName();
           return b;
@@ -152,9 +153,40 @@
     return changed;
   }
 
+
+  // 예전 영어단어→한글뜻 기록에서 읽기 통과 상태를 옮깁니다.
+  function migratePasses(b) {
+    if (!b || b.passMigrated) return false;
+    b.passes = b.passes || {};
+    Object.keys(b.cards || {}).forEach(unit => {
+      const u = b.cards[unit] && b.cards[unit].en2ko;
+      if (!u || !u.words) return;
+      Object.keys(u.words).forEach(word => {
+        const r = u.words[word] || {};
+        const correct = r.correct || 0;
+        const w = r.weight == null ? 1 : r.weight;
+        // 틀린 적이 없고 2번 이상 맞았거나, 비중이 0.25 이하(마지막 2번 연속 정답)이면 통과
+        const passed = correct >= 2 && ((r.wrong || 0) === 0 || w <= 0.25);
+        let streak = 0;
+        if (passed) streak = 2;
+        else if (correct >= 1 && w <= 0.5) streak = 1;
+        b.passes[unit] = b.passes[unit] || {};
+        if (streak && !b.passes[unit][word]) {
+          b.passes[unit][word] = { passed: passed, streak: streak, migrated: true, updatedAt: r.updatedAt || b.updatedAt || new Date().toISOString() };
+        }
+      });
+    });
+    b.passMigrated = true;
+    return true;
+  }
+
   let blob = readBlob();
-  if (!blob) { blob = emptyBlob(); migrate(blob); writeBlob(blob, false); }
-  else if (migrate(blob)) writeBlob(blob, false);
+  if (!blob) { blob = emptyBlob(); migrate(blob); migratePasses(blob); writeBlob(blob, false); }
+  else {
+    const m1 = migrate(blob);
+    const m2 = migratePasses(blob);
+    if (m1 || m2) writeBlob(blob, false);
+  }
 
   function reload() {
     const b = readBlob();
@@ -162,10 +194,21 @@
   }
 
   // ---------- 단어카드 ----------
+  // 예전 단어 기록의 wrong에는 미응답도 포함되어 있었습니다.
+  function normalizeWordCounts(r) {
+    if (!r || r.separateUnanswered) return r;
+    const c = Object.assign({}, r);
+    c.wrong = Math.max(0, (r.wrong || 0) - (r.unanswered || 0));
+    c.separateUnanswered = true;
+    return c;
+  }
   function getCardUnit(unit, mode) {
     reload();
     const u = blob.cards[unit] && blob.cards[unit][mode];
-    return u ? JSON.parse(JSON.stringify(u)) : { words: {}, last: null };
+    if (!u) return { words: {}, last: null };
+    const c = JSON.parse(JSON.stringify(u));
+    Object.keys(c.words || {}).forEach(w => { c.words[w] = normalizeWordCounts(c.words[w]); });
+    return c;
   }
   function getWord(unit, mode, word) {
     const u = getCardUnit(unit, mode);
@@ -177,7 +220,7 @@
     const u = blob.cards[unit][mode] || { words: {}, last: null };
     const t = now();
     const prev = u.words[word] || {};
-    u.words[word] = { weight: rec.weight, correct: rec.correct || 0, wrong: rec.wrong || 0, timeout: rec.timeout || 0, unanswered: rec.unanswered || 0, updatedAt: t };
+    u.words[word] = { weight: rec.weight, correct: rec.correct || 0, wrong: rec.wrong || 0, timeout: rec.timeout || 0, unanswered: rec.unanswered || 0, separateUnanswered: true, updatedAt: t };
     const seen = rec.lastSeenRound != null ? rec.lastSeenRound : prev.lastSeenRound;
     if (seen != null) u.words[word].lastSeenRound = seen;
     u.updatedAt = t;
@@ -230,6 +273,24 @@
     u.words[word] = w;
     blob.cards[unit][mode] = u;
     writeBlob(blob);
+  }
+
+  function getPass(unit, word) {
+    reload();
+    const p = blob.passes && blob.passes[unit] && blob.passes[unit][word];
+    return p ? JSON.parse(JSON.stringify(p)) : { passed: false, streak: 0 };
+  }
+  function setPass(unit, word, state) {
+    reload();
+    blob.passes = blob.passes || {};
+    blob.passes[unit] = blob.passes[unit] || {};
+    blob.passes[unit][word] = { passed: !!state.passed, streak: state.streak || 0, updatedAt: now() };
+    writeBlob(blob);
+  }
+  function countPassed(unit, words) {
+    reload();
+    const p = (blob.passes && blob.passes[unit]) || {};
+    return (words || []).filter(w => p[w] && p[w].passed).length;
   }
 
   // 테스트 결과. 최근 것만 남깁니다.
@@ -303,6 +364,7 @@
     } else if (scope.type === "unit") {
       delete blob.cards[scope.unit];
       delete blob.book[scope.unit];
+      if (blob.passes) delete blob.passes[scope.unit];
       CARD_MODES.forEach(m => {
         const lc = blob.lastCard[m];
         if (lc && String(lc.value).split(":")[0] === String(scope.unit)) delete blob.lastCard[m];
@@ -359,7 +421,7 @@
   window.KEWStore = {
     isPersistent: () => storageOK,
     getCardUnit, getWord, saveWord, setUnitLast, getLastCard, setLastCard,
-    getRoundState, setRoundState, clearRoundStates, markSeen, addTest, getTests,
+    getRoundState, setRoundState, clearRoundStates, markSeen, addTest, getTests, getPass, setPass, countPassed,
     getBook, recordAnswer, recordScore,
     getSelection, setSelection,
     reset, getBlob, setLearner, getSettings, setSettings
@@ -400,9 +462,16 @@
     }
     return win;
   }
+  function migrateCopy(b) {
+    const c = JSON.parse(JSON.stringify(b));
+    migratePasses(c);
+    return c;
+  }
   function merge(local, remote) {
     if (!remote) return local;
     if (!local) return remote;
+    if (!local.passMigrated) local = migrateCopy(local);
+    if (!remote.passMigrated) remote = migrateCopy(remote);
     const out = JSON.parse(JSON.stringify(local));
     out.cards = out.cards || {}; out.book = out.book || {}; out.lastCard = out.lastCard || {};
     const seen = {};
@@ -445,6 +514,14 @@
     const tests = {};
     (out.tests || []).concat(remote.tests || []).forEach(t => { if (t && t.id) tests[t.id] = tests[t.id] || t; });
     out.tests = Object.keys(tests).map(k => tests[k]).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-40);
+    out.passes = out.passes || {};
+    Object.keys(remote.passes || {}).forEach(unit => {
+      out.passes[unit] = out.passes[unit] || {};
+      Object.keys(remote.passes[unit] || {}).forEach(word => {
+        out.passes[unit][word] = newer(out.passes[unit][word], remote.passes[unit][word]);
+      });
+    });
+    out.passMigrated = !!(out.passMigrated || remote.passMigrated);
     out.selection = newer(out.selection, remote.selection);
     if (remote.settings) out.settings = newer(out.settings, remote.settings);
 
@@ -462,10 +539,14 @@
         if (cu) Object.keys(cu.words || {}).forEach(w => { if (before(cu.words[w].updatedAt)) delete cu.words[w]; });
       };
       if (rs.type === "all") {
+        Object.keys(out.passes || {}).forEach(u => {
+          Object.keys(out.passes[u] || {}).forEach(w => { if (before(out.passes[u][w].updatedAt)) delete out.passes[u][w]; });
+        });
         out.tests = (out.tests || []).filter(t => !before(t.at));
         Object.keys(out.cards).forEach(u => CARD_MODES.forEach(m => clearCards(u, m)));
         Object.keys(out.book).forEach(u => clearBook(u));
       } else if (rs.type === "unit") {
+        if (out.passes && out.passes[rs.unit]) Object.keys(out.passes[rs.unit]).forEach(w => { if (before(out.passes[rs.unit][w].updatedAt)) delete out.passes[rs.unit][w]; });
         CARD_MODES.forEach(m => clearCards(rs.unit, m));
         clearBook(rs.unit);
       } else if (rs.type === "unitMode") {
