@@ -34,6 +34,18 @@ function newer(a, b) {
   return String(b.updatedAt || "") > String(a.updatedAt || "") ? b : a;
 }
 
+function mergeWord(a, b) {
+  let win = newer(a, b);
+  if (!a || !b) return win;
+  const other = win === a ? b : a;
+  if (win.lastSeenRound == null && other.lastSeenRound != null) {
+    win = Object.assign({}, win, { lastSeenRound: other.lastSeenRound });
+  } else if (win.lastSeenRound != null && other.lastSeenRound != null && other.lastSeenRound > win.lastSeenRound) {
+    win = Object.assign({}, win, { lastSeenRound: other.lastSeenRound });
+  }
+  return win;
+}
+
 export function merge(local, remote) {
   if (!remote) return local;
   if (!local) return remote;
@@ -58,7 +70,7 @@ export function merge(local, remote) {
       const l = out.cards[unit][mode];
       if (!l) { out.cards[unit][mode] = r; return; }
       const words = Object.assign({}, l.words);
-      Object.keys(r.words || {}).forEach((w) => { words[w] = newer(words[w], r.words[w]); });
+      Object.keys(r.words || {}).forEach((w) => { words[w] = mergeWord(words[w], r.words[w]); });
       const rNewer = String(r.updatedAt || "") > String(l.updatedAt || "");
       out.cards[unit][mode] = { words, last: rNewer ? r.last : l.last, updatedAt: rNewer ? r.updatedAt : l.updatedAt };
     });
@@ -80,6 +92,8 @@ export function merge(local, remote) {
   });
 
   Object.keys(remote.lastCard || {}).forEach((mode) => { out.lastCard[mode] = newer(out.lastCard[mode], remote.lastCard[mode]); });
+  out.rounds = out.rounds || {};
+  Object.keys(remote.rounds || {}).forEach((k) => { out.rounds[k] = newer(out.rounds[k], remote.rounds[k]); });
   out.selection = newer(out.selection, remote.selection);
   if (remote.settings) out.settings = newer(out.settings, remote.settings);
 
