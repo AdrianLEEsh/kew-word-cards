@@ -92,6 +92,9 @@ export function merge(local, remote) {
   });
 
   Object.keys(remote.lastCard || {}).forEach((mode) => { out.lastCard[mode] = newer(out.lastCard[mode], remote.lastCard[mode]); });
+  const tests = {};
+  (out.tests || []).concat(remote.tests || []).forEach((t) => { if (t && t.id) tests[t.id] = tests[t.id] || t; });
+  out.tests = Object.keys(tests).map((k) => tests[k]).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-40);
   out.rounds = out.rounds || {};
   Object.keys(remote.rounds || {}).forEach((k) => { out.rounds[k] = newer(out.rounds[k], remote.rounds[k]); });
   out.selection = newer(out.selection, remote.selection);
@@ -111,6 +114,7 @@ export function merge(local, remote) {
       if (cu) Object.keys(cu.words || {}).forEach((w) => { if (before(cu.words[w].updatedAt)) delete cu.words[w]; });
     };
     if (rs.type === "all") {
+      out.tests = (out.tests || []).filter((t) => !before(t.at));
       Object.keys(out.cards).forEach((u) => CARD_MODES.forEach((m) => clearCards(u, m)));
       Object.keys(out.book).forEach((u) => clearBook(u));
     } else if (rs.type === "unit") {
