@@ -1,14 +1,27 @@
-
 (function () {
-  const UNIT = window.KEW_UNIT;
-  const WORDS = window.KEW_WORDS || [];
-  const EX = window.KEW_EXERCISES || null;
-  const IS_REVIEW = !!window.KEW_REVIEW;
+  // 데이터 파일들이 등록한 단원을 목록(units.js) 순서대로 모읍니다.
+  const ALL = (window.KEW_REGISTRY || window.KEW_UNITS || []).slice();
+  const SEL_KEY = "kew-cards-selection";
+  // ===== 타이머 설정 (여기서 숫자를 바꾸면 조절됩니다) =====
+  const TIMER = {
+    write: { base: 4, perLetter: 0.8, perReadWord: 0.4, min: 6 },   // 한글뜻→영어단어, 영어 뜻→영어단어
+    speak: { base: 3, perSyllable: 0.3, min: 4, max: 10 },          // 영어단어→한글뜻
+    speeds: { slow: 1.5, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
+  };
+  // ======================================================
+
+  const MODES = {
+    ko2en: "한글뜻→영어단어",
+    en2en: "영어 뜻→영어단어",
+    en2ko: "영어단어→한글뜻",
+    book: "책 문제"
+  };
 
   const $ = (id) => document.getElementById(id);
   function esc(s) {
     return String(s).replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   }
+  function byId(id) { return ALL.find(u => u.id === String(id)); }
 
   function speak(text) {
     try {
@@ -33,7 +46,7 @@
       forms.add(w.slice(0, -1) + "ied");
     }
     const list = Array.from(forms).sort((a, b) => b.length - a.length);
-    const re = new RegExp("\\b(" + list.map(f => f.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "gi");
+    const re = new RegExp("\\b(" + list.map(f => f.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "gi");
     return example.replace(re, "______");
   }
 
@@ -41,75 +54,286 @@
     return word.split("").map(ch => ch === " " ? "  " : "_").join(" ");
   }
 
-  const MODES = {
-    ko2en: "한글뜻→영어단어",
-    en2en: "영어 뜻→영어단어",
-    en2ko: "영어단어→한글뜻"
-  };
-
-  function storeKey(mode) { return "kew-cards-unit" + UNIT + "-" + mode; }
-
-  function loadState(mode) {
-    try {
-      const raw = localStorage.getItem(storeKey(mode));
-      if (raw) return JSON.parse(raw);
-    } catch (e) {}
-    const words = {};
-    WORDS.forEach(w => { words[w.word] = { weight: 1, correct: 0, wrong: 0 }; });
-    return { words, last: null };
+  function letterCount(word) {
+    return (word.match(/[A-Za-z]/g) || []).length;
   }
-  function saveState(mode, st) {
-    localStorage.setItem(storeKey(mode), JSON.stringify(st));
+  function readWordCount(text) {
+    return String(text).replace(/_+/g, " ").split(/\s+/).filter(t => /[A-Za-z0-9]/.test(t)).length;
+  }
+  function hangulCount(ko) {
+    const primary = String(ko).split(/[;,\x2f(]/)[0];
+    return (primary.match(/[가-힣]/g) || []).length;
+  }
+  function timerSeconds(m, w) {
+    const speed = TIMER.speeds[S.getSettings().speed] || 1;
+    let t;
+    if (m === "ko2en") {
+      t = Math.max(TIMER.write.min, Math.ceil(TIMER.write.base + TIMER.write.perLetter * letterCount(w.word)));
+    } else if (m === "en2en") {
+      const words = readWordCount(w.en) + readWordCount(blankExample(w.example, w.word));
+      t = Math.max(TIMER.write.min, Math.ceil(TIMER.write.base + TIMER.write.perLetter * letterCount(w.word) + TIMER.write.perReadWord * words));
+    } else {
+      t = Math.min(TIMER.speak.max, Math.max(TIMER.speak.min, Math.ceil(TIMER.speak.base + TIMER.speak.perSyllable * hangulCount(w.ko))));
+    }
+    return Math.max(1, Math.ceil(t * speed));
   }
 
+  const S = window.KEWStore;
+  function loadUnit(unitId, mode) { return S.getCardUnit(unitId, mode); }
+  function recOf(unitId, mode, word) { return S.getWord(unitId, mode, word); }
+
+  function initIndex() {
+    const unitBox = $("unitChecks");
+    const modeBox = $("modeChecks");
+    const units = ALL.filter(u => u.kind === "unit");
+    const reviews = ALL.filter(u => u.kind !== "unit");
+
+    // 단원을 10개 단위(21-30, 31-40 ...)로 묶습니다. 복습은 group 값이나 covers 값으로 묶음을 정합니다.
+    function groupOf(u) {
+      if (u.group) return String(u.group);
+      const n = parseInt(u.kind === "unit" ? u.id : (u.covers || ""), 10);
+      if (!n) return "기타";
+      const start = Math.floor((n - 1) / 10) * 10 + 1;
+      return start + "-" + (start + 9);
+    }
+    const groups = [];
+    ALL.forEach(u => {
+      const g = groupOf(u);
+      let box = groups.find(x => x.name === g);
+      if (!box) { box = { name: g, items: [] }; groups.push(box); }
+      box.items.push(u);
+    });
+    let html = "";
+    groups.forEach(g => {
+      html += "<div class='unit-group' data-group='" + esc(g.name) + "'><div class='pick-head'><h3>" + esc(g.name) + "</h3>" +
+        "<button type='button' class='smallbtn ghost group-toggle' data-group='" + esc(g.name) + "'>이 묶음 전체 선택</button></div><div class='checks'>";
+      g.items.forEach(u => {
+        if (u.kind === "unit") {
+          html += "<label class='check'><input type='checkbox' name='unit' data-group='" + esc(g.name) + "' value='" + esc(u.id) + "'><span>" + esc(u.label) + "<small>단어 " + (u.words || []).length + "개</small></span></label>";
+        } else {
+          html += "<label class='check review' data-review='" + esc(u.id) + "'><input type='checkbox' name='unit' data-group='" + esc(g.name) + "' value='" + esc(u.id) + "'><span>" + esc(u.label) + "<small>" + esc(u.note || "") + " · 책 문제에서만</small></span></label>";
+        }
+      });
+      html += "</div></div>";
+    });
+    unitBox.innerHTML = html;
+
+    const modeInfo = {
+      ko2en: "한글 뜻을 보고 영어 단어를 떠올려요",
+      en2en: "영어 뜻과 빈칸 예문을 보고 단어를 떠올려요",
+      en2ko: "영어 단어를 보고 한글 뜻을 떠올려요",
+      book: "책 연습 문제를 골라서 풀어요"
+    };
+    modeBox.innerHTML = Object.keys(MODES).map(m =>
+      "<label class='check mode-check'><input type='radio' name='mode' value='" + m + "'><span>" + esc(MODES[m]) + "<small>" + modeInfo[m] + "</small></span></label>"
+    ).join("");
+
+    const sc = $("shortcuts");
+    if (sc) {
+      sc.innerHTML = ALL.map(u => "<a class='chip' href='index.html?units=" + encodeURIComponent(u.id) + (u.kind !== "unit" ? "&mode=book" : "") + "'>" + esc(u.label) + "</a>").join("");
+    }
+
+    const unitInputs = () => Array.from(document.querySelectorAll("input[name=unit]"));
+    const modeInputs = () => Array.from(document.querySelectorAll("input[name=mode]"));
+    const currentMode = () => { const m = modeInputs().find(i => i.checked); return m ? m.value : null; };
+
+    function saveSel() {
+      const sel = {
+        units: unitInputs().filter(i => i.checked).map(i => i.value),
+        mode: currentMode(),
+        order: ($("orderSel") && $("orderSel").value) || "order"
+      };
+      S.setSelection(sel);
+    }
+
+    function refresh() {
+      const mode = currentMode();
+      const book = mode === "book";
+      reviews.forEach(u => {
+        const inp = document.querySelector("input[name=unit][value='" + u.id + "']");
+        const lab = inp.closest("label");
+        inp.disabled = !book;
+        if (!book) inp.checked = false;
+        lab.classList.toggle("disabled", !book);
+      });
+      const selectable = unitInputs().filter(i => !i.disabled);
+      const allOn = selectable.length > 0 && selectable.every(i => i.checked);
+      $("allToggle").textContent = allOn ? "전체 해제" : "전체 선택";
+      Array.from(document.querySelectorAll(".group-toggle")).forEach(btn => {
+        const g = btn.getAttribute("data-group");
+        const items = unitInputs().filter(i => i.getAttribute("data-group") === g && !i.disabled);
+        btn.textContent = items.length && items.every(i => i.checked) ? "이 묶음 전체 해제" : "이 묶음 전체 선택";
+        btn.disabled = items.length === 0;
+      });
+      $("orderRow").classList.toggle("hidden", !book);
+      const chosen = unitInputs().filter(i => i.checked).map(i => i.value);
+      const wordUnits = chosen.filter(id => byId(id) && byId(id).kind === "unit");
+      let msg = "";
+      if (!chosen.length) msg = "단원을 하나 이상 골라 주세요.";
+      else if (!mode) msg = "공부 방법을 골라 주세요.";
+      else if (mode !== "book" && !wordUnits.length) msg = "이 방법은 단어가 있는 단원을 골라야 해요.";
+      $("startBtn").disabled = !!msg;
+      $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + MODES[mode]);
+      saveSel();
+    }
+
+    function apply(sel) {
+      if (!sel) return;
+      const set = new Set((sel.units || []).map(String));
+      unitInputs().forEach(i => { i.checked = set.has(i.value); });
+      if (sel.mode && MODES[sel.mode]) modeInputs().forEach(i => { i.checked = i.value === sel.mode; });
+      if (sel.order && $("orderSel")) $("orderSel").value = sel.order === "shuffle" ? "shuffle" : "order";
+    }
+
+    let saved = null;
+    saved = S.getSelection();
+    apply(saved);
+
+    const q = new URLSearchParams(location.search);
+    if (q.get("units")) {
+      const ids = q.get("units").split(",").map(s => s.trim()).filter(Boolean);
+      const set = new Set(ids);
+      unitInputs().forEach(i => { i.checked = set.has(i.value); });
+      if (q.get("mode") && MODES[q.get("mode")]) modeInputs().forEach(i => { i.checked = i.value === q.get("mode"); });
+      else if (ids.length && ids.every(id => byId(id) && byId(id).kind !== "unit")) modeInputs().forEach(i => { i.checked = i.value === "book"; });
+    }
+
+    unitInputs().concat(modeInputs()).forEach(i => { i.addEventListener("change", refresh); });
+    if ($("orderSel")) $("orderSel").addEventListener("change", refresh);
+    Array.from(document.querySelectorAll(".group-toggle")).forEach(btn => {
+      btn.onclick = () => {
+        const g = btn.getAttribute("data-group");
+        const items = unitInputs().filter(i => i.getAttribute("data-group") === g && !i.disabled);
+        const allOn = items.length > 0 && items.every(i => i.checked);
+        items.forEach(i => { i.checked = !allOn; });
+        refresh();
+      };
+    });
+    $("allToggle").onclick = () => {
+      const selectable = unitInputs().filter(i => !i.disabled);
+      const allOn = selectable.every(i => i.checked);
+      selectable.forEach(i => { i.checked = !allOn; });
+      refresh();
+    };
+    $("startBtn").onclick = () => {
+      const chosen = unitInputs().filter(i => i.checked).map(i => i.value);
+      const mode = currentMode();
+      if (!chosen.length || !mode) return;
+      saveSel();
+      let url = "study.html?units=" + chosen.map(encodeURIComponent).join(",") + "&mode=" + mode;
+      if (mode === "book" && $("orderSel") && $("orderSel").value === "shuffle") url += "&order=shuffle";
+      location.href = url;
+    };
+    const tset = S.getSettings();
+    const tbox = $("timerSettings");
+    if (tbox) {
+      tbox.innerHTML = "<div class='order-row'><span>타이머</span>" +
+        "<label class='chip-toggle'><input type='radio' name='timerOn' value='on'" + (tset.timerOn ? " checked" : "") + "> 켜기</label>" +
+        "<label class='chip-toggle'><input type='radio' name='timerOn' value='off'" + (tset.timerOn ? "" : " checked") + "> 끄기</label></div>" +
+        "<div class='order-row'><span>속도</span>" +
+        [["slow", "느리게 ×1.5"], ["normal", "보통 ×1"], ["fast", "빠르게 ×0.75"]].map(x =>
+          "<label class='chip-toggle'><input type='radio' name='timerSpeed' value='" + x[0] + "'" + (tset.speed === x[0] ? " checked" : "") + "> " + x[1] + "</label>").join("") +
+        "</div><p class='sub' style='font-size:16px'>단어카드에서만 시간이 줄어요. 책 문제에는 타이머가 없어요.</p>";
+      tbox.querySelectorAll("input[name=timerOn]").forEach(i => i.addEventListener("change", () => S.setSettings({ timerOn: i.value === "on" })));
+      tbox.querySelectorAll("input[name=timerSpeed]").forEach(i => i.addEventListener("change", () => S.setSettings({ speed: i.value })));
+    }
+
+    refresh();
+  }
+
+  let selected = [];
   let mode = null;
-  let current = null;
-  let session = { done: 0, correct: 0, wrong: 0 };
-  let hintOn = false;
+  let WORDS = [];
+  let mixed = false;
 
-  function pick(mode) {
-    const st = loadState(mode);
-    const pool = WORDS.filter(w => WORDS.length === 1 || w.word !== st.last);
+  function initStudy() {
+    const q = new URLSearchParams(location.search);
+    const ids = (q.get("units") || "").split(",").map(s => s.trim()).filter(Boolean);
+    mode = q.get("mode");
+    selected = [];
+    ids.forEach(id => { const u = byId(id); if (u && !selected.includes(u)) selected.push(u); });
+    selected.sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b));
+
+    if (!mode && selected.length) {
+      location.replace("index.html?units=" + selected.map(u => encodeURIComponent(u.id)).join(","));
+      return;
+    }
+    if (!MODES[mode] || !selected.length || (mode !== "book" && !selected.some(u => u.kind === "unit"))) {
+      $("badSel").classList.remove("hidden");
+      return;
+    }
+    if (mode !== "book") selected = selected.filter(u => u.kind === "unit");
+    mixed = selected.length > 1;
+    $("studyTitle").textContent = selected.map(u => u.label).join(" + ");
+    $("studySub").textContent = MODES[mode];
+    document.title = selected.map(u => u.label).join(", ") + " · " + MODES[mode] + " · KEW 단어카드";
+
+    if (mode === "book") {
+      startBook(q.get("order") === "shuffle" ? "shuffle" : "order");
+    } else {
+      WORDS = [];
+      selected.forEach(u => (u.words || []).forEach(w => WORDS.push(Object.assign({ unit: u.id, label: u.label }, w))));
+      startCards();
+    }
+  }
+
+  function unitTag(label) {
+    return mixed ? "<span class='unit-tag'>" + esc(label) + "</span>" : "";
+  }
+
+  let current = null;
+  let session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+
+  function getLast() {
+    const v = S.getLastCard(mode);
+    if (v) return v;
+    if (selected.length === 1) {
+      const st = loadUnit(selected[0].id, mode);
+      if (st.last) return selected[0].id + ":" + st.last;
+    }
+    return null;
+  }
+  function setLast(card) {
+    const v = card.unit + ":" + card.word;
+    S.setLastCard(mode, v);
+    S.setUnitLast(card.unit, mode, card.word);
+  }
+
+  function pick() {
+    const last = getLast();
+    const pool = WORDS.filter(w => WORDS.length === 1 || (w.unit + ":" + w.word) !== last);
+    const weights = pool.map(w => { const r = recOf(w.unit, mode, w.word); return r.weight || 1; });
     let total = 0;
-    pool.forEach(w => { total += (st.words[w.word] && st.words[w.word].weight) || 1; });
+    weights.forEach(x => { total += x; });
     let r = Math.random() * total;
-    for (const w of pool) {
-      r -= (st.words[w.word] && st.words[w.word].weight) || 1;
-      if (r <= 0) return w;
+    for (let i = 0; i < pool.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return pool[i];
     }
     return pool[pool.length - 1];
   }
 
-  function show(id) {
-    ["start","quiz","book"].forEach(x => { const el = $(x); if (el) el.classList.toggle("hidden", x !== id); });
-  }
-
   function renderStats() {
-    if (!mode || mode === "book") return;
-    const st = loadState(mode);
-    let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + "</div>";
-    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr><th>단어</th><th>맞음</th><th>틀림</th></tr>";
+    let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + " · 시간 초과 " + (session.timeout || 0) + "</div>";
+    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th></tr>";
     WORDS.forEach(w => {
-      const r = st.words[w.word] || { correct: 0, wrong: 0 };
-      html += "<tr><td>" + esc(w.word) + "</td><td>" + r.correct + "</td><td>" + r.wrong + "</td></tr>";
+      const r = recOf(w.unit, mode, w.word);
+      html += "<tr>" + (mixed ? "<td>" + esc(w.label) + "</td>" : "") + "<td>" + esc(w.word) + "</td><td>" + (r.correct || 0) + "</td><td>" + (r.wrong || 0) + "</td><td>" + (r.timeout || 0) + "</td></tr>";
     });
     html += "</table></details>";
     $("stats").innerHTML = html;
   }
 
   function nextCard() {
-    current = pick(mode);
-    hintOn = false;
-    const st = loadState(mode);
-    st.last = current.word;
-    saveState(mode, st);
+    current = pick();
+    setLast(current);
     renderQuestion();
     renderStats();
   }
 
   function renderQuestion() {
     const w = current;
-    let html = "<div class='section'>" + esc(MODES[mode]) + "</div>";
+    let html = "<div class='section'>" + unitTag(w.label) + esc(MODES[mode]) + "</div>";
     if (mode === "ko2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
@@ -129,27 +353,53 @@
       html += "<div class='row'><button class='big ghost' id='speakQ'>🔊 듣기</button></div>";
     }
     html += "<div class='row'><button class='big primary' id='reveal'>정답 확인</button></div>";
+    if (S.getSettings().timerOn) {
+      html = "<div class='timer' id='timerBox'><div class='timer-bar'><div class='timer-fill' id='timerFill'></div></div><div class='timer-sec' id='timerSec'></div></div>" + html;
+    }
     $("card").innerHTML = html;
     const hb = $("hintBtn");
-    if (hb) hb.onclick = () => {
-      hintOn = true;
-      $("hint").textContent = "첫 글자: " + w.word.charAt(0);
-    };
+    if (hb) hb.onclick = () => { $("hint").textContent = "첫 글자: " + w.word.charAt(0); };
     const sq = $("speakQ");
     if (sq) sq.onclick = () => speak(w.word);
-    $("reveal").onclick = renderAnswer;
+    $("reveal").onclick = () => { stopTimer(); renderAnswer(false); };
+    startTimer();
   }
 
-  function renderAnswer() {
+  let timerId = null;
+  let timedOut = false;
+  function stopTimer() {
+    if (timerId) { clearInterval(timerId); timerId = null; }
+  }
+  function startTimer() {
+    stopTimer();
+    timedOut = false;
+    if (!S.getSettings().timerOn || !$("timerBox")) return;
+    const total = timerSeconds(mode, current);
+    const end = Date.now() + total * 1000;
+    const tick = () => {
+      const left = Math.max(0, (end - Date.now()) / 1000);
+      if ($("timerSec")) $("timerSec").textContent = Math.ceil(left) + "초";
+      if ($("timerFill")) {
+        $("timerFill").style.width = (left / total * 100) + "%";
+        $("timerBox").classList.toggle("low", left <= 3);
+      }
+      if (left <= 0) {
+        stopTimer();
+        renderAnswer(true);
+      }
+    };
+    tick();
+    timerId = setInterval(tick, 100);
+  }
+
+  function renderAnswer(timeout) {
+    stopTimer();
+    timedOut = !!timeout;
     const w = current;
-    let html = "<div class='section'>정답</div>";
-    if (mode === "en2ko") {
-      html += "<div class='answer-word'>" + esc(w.word) + "</div>";
-      html += "<div class='ko'>" + esc(w.ko) + "</div>";
-    } else {
-      html += "<div class='answer-word'>" + esc(w.word) + "</div>";
-      html += "<div class='ko'>" + esc(w.ko) + "</div>";
-    }
+    let html = "<div class='section'>" + unitTag(w.label) + "정답</div>";
+    if (timedOut) html += "<div class='timeout-msg'>시간 초과</div><div class='timeout-note'>시간이 지나서 이 카드는 틀린 것으로 기록돼요.</div>";
+    html += "<div class='answer-word'>" + esc(w.word) + "</div>";
+    html += "<div class='ko'>" + esc(w.ko) + "</div>";
     html += "<p><span class='pos'>" + esc(w.pos) + "</span></p>";
     html += "<div class='prompt' style='font-size:24px'>" + esc(w.en) + "</div>";
     html += "<div class='example'>" + esc(w.example) + "</div>";
@@ -163,65 +413,128 @@
   }
 
   function grade(ok) {
-    const st = loadState(mode);
-    const rec = st.words[current.word] || { weight: 1, correct: 0, wrong: 0 };
-    if (ok) {
-      rec.correct += 1;
+    const rec = Object.assign({}, recOf(current.unit, mode, current.word));
+    if (timedOut) {
+      // 시간 초과한 카드는 맞았어요를 눌러도 틀린 것으로 비중을 계산합니다.
+      rec.timeout = (rec.timeout || 0) + 1;
+      rec.wrong = (rec.wrong || 0) + 1;
+      rec.weight = Math.min(2, Math.max(1, (rec.weight || 1) * 2));
+      session.timeout = (session.timeout || 0) + 1;
+    } else if (ok) {
+      rec.correct = (rec.correct || 0) + 1;
       rec.weight = Math.max(0.1, (rec.weight || 1) / 2);
       session.correct += 1;
     } else {
-      rec.wrong += 1;
+      rec.wrong = (rec.wrong || 0) + 1;
       rec.weight = Math.min(2, Math.max(1, (rec.weight || 1) * 2));
       session.wrong += 1;
     }
-    st.words[current.word] = rec;
-    saveState(mode, st);
+    S.saveWord(current.unit, mode, current.word, rec);
     session.done += 1;
     nextCard();
   }
 
-  function startMode(m) {
-    mode = m;
-    session = { done: 0, correct: 0, wrong: 0 };
-    show("quiz");
+  function startCards() {
+    $("quiz").classList.remove("hidden");
+    session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+    $("reset").onclick = () => {
+      const names = selected.map(u => u.label).join(", ");
+      if (confirm(names + "의 '" + MODES[mode] + "' 기록을 지울까요?")) {
+        selected.forEach(u => S.reset({ type: "unitMode", unit: u.id, mode: mode }));
+        session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+        nextCard();
+      }
+    };
     nextCard();
   }
 
-  // ----- book exercises -----
+  let EXQ = [];
   let bIndex = 0;
   let bScore = 0;
   let bAnswered = false;
   let bWrong = [];
+  let bOrder = "order";
 
-  function startBook() {
+  function buildQuestions(order) {
+    const qs = [];
+    selected.forEach(u => (u.exercises || []).forEach((q, qi) => qs.push(Object.assign({ unit: u.id, label: u.label, qid: u.id + ":" + qi }, q))));
+    if (order === "shuffle") {
+      for (let i = qs.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [qs[i], qs[j]] = [qs[j], qs[i]];
+      }
+    }
+    return qs;
+  }
+
+  let bSubset = null;     // 틀린 문제만 다시 풀 때 쓰는 문제 목록
+  let bScored = false;
+
+  function startBook(order, subset) {
+    if (order) bOrder = order;
+    bSubset = subset || null;
+    EXQ = bSubset ? bSubset.slice() : buildQuestions(bOrder);
+    bScored = false;
     bIndex = 0; bScore = 0; bAnswered = false; bWrong = [];
-    show("book");
+    $("book").classList.remove("hidden");
     renderBook();
   }
 
   function renderBook() {
-    const qs = EX.questions;
+    const qs = EXQ;
     if (bIndex >= qs.length) {
-      let html = "<div class='section'>끝!</div>";
+      if (!bScored) {
+        bScored = true;
+        if (!bSubset) {
+          selected.forEach(u => {
+            const total = qs.filter(q => q.unit === u.id).length;
+            if (!total) return;
+            const wrong = bWrong.filter(i => qs[i].unit === u.id).length;
+            S.recordScore(u.id, total - wrong, total);
+          });
+        }
+      }
+      let html = "<div class='section'>끝!" + (bSubset ? " (틀린 문제만 다시)" : "") + "</div>";
       html += "<div class='answer-word'>" + bScore + " / " + qs.length + "</div>";
+      html += "<div class='history'><b>책 문제 기록</b><ul class='perscore'>";
+      selected.forEach(u => {
+        const h = S.getBook(u.id);
+        const fmt = (x) => x ? x.score + " / " + x.total : "아직 없음";
+        html += "<li>" + esc(u.label) + ": 최고 " + fmt(h.best) + " · 최근 " + fmt(h.last) + (h.attempts ? " · " + h.attempts + "번 풂" : "") + "</li>";
+      });
+      html += "</ul></div>";
+      if (selected.length > 1) {
+        html += "<ul class='perscore'>";
+        selected.forEach(u => {
+          const total = qs.filter(q => q.unit === u.id).length;
+          const wrong = bWrong.filter(i => qs[i].unit === u.id).length;
+          html += "<li>" + esc(u.label) + ": " + (total - wrong) + " / " + total + "</li>";
+        });
+        html += "</ul>";
+      }
       if (bWrong.length) {
         html += "<p>틀린 문제</p><ul>";
         bWrong.forEach(i => {
           const q = qs[i];
-          html += "<li>" + esc(q.section) + " — " + esc(q.prompt) + "<br>정답: " + esc(q.options[q.answer]) + "</li>";
+          html += "<li>" + (mixed ? "<b>" + esc(q.label) + "</b> · " : "") + esc(q.section) + " — " + esc(q.prompt) + "<br>정답: " + esc(q.options[q.answer]) + "</li>";
         });
         html += "</ul>";
       } else {
         html += "<p>모두 맞았어요!</p>";
       }
-      html += "<div class='row'><button class='big primary' id='retry'>다시 풀기</button><button class='big ghost' id='toStart'>처음으로</button></div>";
+      html += "<div class='row'>";
+      if (bWrong.length) html += "<button class='big bad' id='retryWrong'>틀린 문제만 다시</button>";
+      html += "<button class='big primary' id='retry'>다시 풀기</button><a class='big ghost btnlink' href='index.html'>처음으로</a></div>";
       $("bookcard").innerHTML = html;
-      $("retry").onclick = startBook;
-      $("toStart").onclick = () => show("start");
+      $("retry").onclick = () => startBook(null, null);
+      if ($("retryWrong")) {
+        const missed = bWrong.map(i => qs[i]);
+        $("retryWrong").onclick = () => startBook(null, missed);
+      }
       return;
     }
     const q = qs[bIndex];
-    let html = "<div class='section'>" + esc(q.section) + " · " + (bIndex + 1) + " / " + qs.length + "</div>";
+    let html = "<div class='section'>" + unitTag(q.label) + esc(q.section) + " · " + (bIndex + 1) + " / " + qs.length + "</div>";
     if (q.passage) html += "<div class='passage'>" + esc(q.passage) + "</div>";
     html += "<div class='prompt'>" + esc(q.prompt) + "</div>";
     html += "<div class='opts'>";
@@ -229,7 +542,7 @@
       html += "<button class='opt' data-i='" + i + "'>" + esc(o) + "</button>";
     });
     html += "</div><div class='feedback' id='fb'></div>";
-    html += "<div class='row hidden' id='nextrow'><button class='big primary' id='bnext'>다음</button></div>";
+    html += "<div class='row hidden' id='nextrow'><button class='big primary' id='bnext'>" + (bIndex + 1 >= qs.length ? "결과 보기" : "다음") + "</button></div>";
     $("bookcard").innerHTML = html;
     bAnswered = false;
     Array.from(document.querySelectorAll("#bookcard .opt")).forEach(btn => {
@@ -239,6 +552,7 @@
         const i = Number(btn.getAttribute("data-i"));
         const ok = i === q.answer;
         if (ok) bScore += 1; else bWrong.push(bIndex);
+        S.recordAnswer(q.unit, q.qid, ok);
         Array.from(document.querySelectorAll("#bookcard .opt")).forEach(b => {
           b.disabled = true;
           const bi = Number(b.getAttribute("data-i"));
@@ -253,29 +567,96 @@
     $("bnext").onclick = () => { bIndex += 1; renderBook(); };
   }
 
-  function bind() {
-    if (IS_REVIEW) {
-      startBook();
-      return;
+
+  // ================= records page =================
+  function initRecords() {
+    const root = $("recordsRoot");
+    let sortWrong = true;
+    const cardModes = ["ko2en", "en2en", "en2ko"];
+
+    function fmtScore(x) { return x ? x.score + " / " + x.total : "-"; }
+    function fmtTime(t) {
+      if (!t) return "";
+      const d = new Date(t);
+      if (isNaN(d)) return "";
+      const p = (n) => String(n).padStart(2, "0");
+      return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
     }
-    document.querySelectorAll("[data-mode]").forEach(btn => {
-      btn.onclick = () => {
-        const m = btn.getAttribute("data-mode");
-        if (m === "book") startBook();
-        else startMode(m);
+
+    function render() {
+      const blob = S.getBlob();
+      let html = "<p class='sub'>이름: " + esc(blob.learner || "세연") + (blob.updatedAt ? " · 마지막 기록 " + esc(fmtTime(blob.updatedAt)) : "") + "</p>";
+      html += "<div class='row'><button class='big ghost' id='sortBtn'>정렬: " + (sortWrong ? "많이 틀린 순" : "책 순서") + "</button><button class='big bad' id='resetAll'>전체 기록 초기화</button></div>";
+
+      ALL.forEach(u => {
+        html += "<section class='card rec-unit' data-unit='" + esc(u.id) + "'>";
+        html += "<div class='pick-head'><h2>" + esc(u.label) + "</h2><button class='smallbtn ghost reset-unit' data-unit='" + esc(u.id) + "'>이 단원 기록 초기화</button></div>";
+
+        if (u.kind === "unit") {
+          cardModes.forEach(m => {
+            const st = S.getCardUnit(u.id, m);
+            let rows = (u.words || []).map(w => {
+              const r = st.words[w.word] || { weight: 1, correct: 0, wrong: 0 };
+              return { word: w.word, correct: r.correct || 0, wrong: r.wrong || 0, timeout: r.timeout || 0, weight: r.weight == null ? 1 : r.weight };
+            });
+            const tc = rows.reduce((a, r) => a + r.correct, 0);
+            const tw = rows.reduce((a, r) => a + r.wrong, 0);
+            const tt = rows.reduce((a, r) => a + r.timeout, 0);
+            if (sortWrong) rows = rows.map((r, i) => [r, i]).sort((a, b) => (b[0].wrong - a[0].wrong) || (a[1] - b[1])).map(x => x[0]);
+            html += "<details class='rec-mode'" + (tc + tw ? " open" : "") + "><summary>" + esc(MODES[m]) + " · 맞음 " + tc + " · 틀림 " + tw + " · 시간 초과 " + tt + "</summary>";
+            html += "<table class='wordstats'><tr><th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th><th>나올 비중</th></tr>";
+            rows.forEach(r => {
+              html += "<tr" + (r.wrong ? " class='had-wrong'" : "") + "><td>" + esc(r.word) + "</td><td>" + r.correct + "</td><td>" + r.wrong + "</td><td>" + r.timeout + "</td><td>" + (Math.round(r.weight * 100) / 100) + "</td></tr>";
+            });
+            html += "</table><div class='row'><button class='smallbtn ghost reset-um' data-unit='" + esc(u.id) + "' data-mode='" + m + "'>이 방법 기록 초기화</button></div></details>";
+          });
+        }
+
+        const bk = S.getBook(u.id);
+        const qs = u.exercises || [];
+        let answered = 0;
+        qs.forEach((q, i) => { if (bk.questions && bk.questions[u.id + ":" + i]) answered++; });
+        html += "<details class='rec-mode'" + (bk.attempts || answered ? " open" : "") + "><summary>책 문제 · 최고 " + fmtScore(bk.best) + " · 최근 " + fmtScore(bk.last) + " · " + (bk.attempts || 0) + "번 풂</summary>";
+        html += "<table class='wordstats'><tr><th>문제</th><th>맞음</th><th>틀림</th><th>마지막</th></tr>";
+        let list = qs.map((q, i) => {
+          const r = (bk.questions && bk.questions[u.id + ":" + i]) || { correct: 0, wrong: 0, last: null };
+          return { i: i, q: q, r: r };
+        });
+        if (sortWrong) list = list.slice().sort((a, b) => ((b.r.wrong || 0) - (a.r.wrong || 0)) || (a.i - b.i));
+        list.forEach(x => {
+          const last = x.r.last === "correct" ? "⭕ 맞음" : x.r.last === "wrong" ? "❌ 틀림" : "-";
+          html += "<tr" + (x.r.wrong ? " class='had-wrong'" : "") + "><td><small>" + esc(x.q.section) + "</small><br>" + esc(x.q.prompt) + "</td><td>" + (x.r.correct || 0) + "</td><td>" + (x.r.wrong || 0) + "</td><td>" + last + "</td></tr>";
+        });
+        html += "</table><div class='row'><button class='smallbtn ghost reset-um' data-unit='" + esc(u.id) + "' data-mode='book'>책 문제 기록 초기화</button></div></details>";
+        html += "</section>";
+      });
+      root.innerHTML = html;
+
+      $("sortBtn").onclick = () => { sortWrong = !sortWrong; render(); };
+      $("resetAll").onclick = () => {
+        if (confirm("모든 단원의 단어카드와 책 문제 기록을 모두 지울까요?")) { S.reset({ type: "all" }); render(); }
       };
-    });
-    $("quit").onclick = () => show("start");
-    $("bookquit").onclick = () => show("start");
-    $("reset").onclick = () => {
-      if (!mode || mode === "book") return;
-      if (confirm("이 모드의 기록을 지울까요?")) {
-        localStorage.removeItem(storeKey(mode));
-        session = { done: 0, correct: 0, wrong: 0 };
-        nextCard();
-      }
-    };
+      Array.from(root.querySelectorAll(".reset-unit")).forEach(b => {
+        b.onclick = () => {
+          const id = b.getAttribute("data-unit");
+          if (confirm(byId(id).label + "의 기록을 모두 지울까요?")) { S.reset({ type: "unit", unit: id }); render(); }
+        };
+      });
+      Array.from(root.querySelectorAll(".reset-um")).forEach(b => {
+        b.onclick = () => {
+          const id = b.getAttribute("data-unit");
+          const m = b.getAttribute("data-mode");
+          if (confirm(byId(id).label + "의 '" + MODES[m] + "' 기록을 지울까요?")) { S.reset({ type: "unitMode", unit: id, mode: m }); render(); }
+        };
+      });
+    }
+    render();
   }
 
-  document.addEventListener("DOMContentLoaded", bind);
+  document.addEventListener("DOMContentLoaded", () => {
+    const page = document.body.getAttribute("data-page");
+    if (page === "index") initIndex();
+    else if (page === "study") initStudy();
+    else if (page === "records") initRecords();
+  });
 })();

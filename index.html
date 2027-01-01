@@ -6,19 +6,41 @@
 <title>KEW 단어카드</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body>
+<body data-page="index">
 <div class="wrap">
 <h1>KEW 단어카드</h1>
-<p class="sub">단원을 골라 주세요. 나중에 다른 단원도 추가할 수 있어요.</p>
-<div class="unit-list">
-  <!-- 나중에 Unit 37 등을 이 위에 추가하면 최신 단원이 맨 위에 옵니다. -->
-  <a class="unit-link" href="review5.html">Review 5<small>Units 21–25 복습 · Bring It Together</small></a>
-  <a class="unit-link" href="unit25.html">Unit 25<small>단어 20개 · 책 문제</small></a>
-  <a class="unit-link" href="unit24.html">Unit 24<small>단어 20개 · 책 문제</small></a>
-  <a class="unit-link" href="unit23.html">Unit 23<small>단어 20개 · 책 문제</small></a>
-  <a class="unit-link" href="unit22.html">Unit 22<small>단어 20개 · 책 문제</small></a>
-  <a class="unit-link" href="unit21.html">Unit 21<small>단어 20개 · 책 문제</small></a>
+<p class="sub">공부할 단원과 방법을 고르고 시작을 눌러 주세요.</p>
+
+<section class="card">
+  <div class="pick-head"><h2>1. 단원 고르기</h2><button type="button" class="smallbtn ghost" id="allToggle">전체 선택</button></div>
+  <div class="checks" id="unitChecks"></div>
+</section>
+
+<section class="card">
+  <h2>2. 방법 고르기</h2>
+  <div class="checks" id="modeChecks"></div>
+  <div class="order-row" id="orderRow">
+    <label for="orderSel">책 문제 순서</label>
+    <select id="orderSel">
+      <option value="order">단원 순서대로</option>
+      <option value="shuffle">섞어서</option>
+    </select>
+  </div>
+</section>
+
+<section class="card"><h2>3. 타이머</h2><div id="timerSettings"></div></section>
+
+<p class="records-link"><a class="back" href="records.html">기록 확인/초기화</a></p>
+<p class="selmsg" id="selMsg"></p>
+<button type="button" class="big primary start" id="startBtn">시작</button>
+
+<section class="shortcuts-box">
+  <h2>단원 바로가기</h2>
+  <div class="chips" id="shortcuts"></div>
+</section>
 </div>
-</div>
+<script src="units.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
 </body>
 </html>
