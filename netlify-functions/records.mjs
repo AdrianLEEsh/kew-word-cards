@@ -11,7 +11,7 @@
 import { getStore } from "@netlify/blobs";
 
 const DEFAULT_LEARNER = "세연";
-const CARD_MODES = ["ko2en", "en2en", "en2ko"];
+const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en"];
 const MAX_BYTES = 200 * 1024;
 
 function json(obj, status = 200) {
@@ -46,9 +46,43 @@ function mergeWord(a, b) {
   return win;
 }
 
+function migratePasses(b) {
+    if (!b || b.passMigrated) return false;
+    b.passes = b.passes || {};
+    Object.keys(b.cards || {}).forEach(unit => {
+      const u = b.cards[unit] && b.cards[unit].en2ko;
+      if (!u || !u.words) return;
+      Object.keys(u.words).forEach(word => {
+        const r = u.words[word] || {};
+        const correct = r.correct || 0;
+        const w = r.weight == null ? 1 : r.weight;
+        // 틀린 적이 없고 2번 이상 맞았거나, 비중이 0.25 이하(마지막 2번 연속 정답)이면 통과
+        const passed = correct >= 2 && ((r.wrong || 0) === 0 || w <= 0.25);
+        let streak = 0;
+        if (passed) streak = 2;
+        else if (correct >= 1 && w <= 0.5) streak = 1;
+        b.passes[unit] = b.passes[unit] || {};
+        if (streak && !b.passes[unit][word]) {
+          b.passes[unit][word] = { passed: passed, streak: streak, migrated: true, updatedAt: r.updatedAt || b.updatedAt || new Date().toISOString() };
+        }
+      });
+    });
+    b.passMigrated = true;
+    return true;
+  }
+
+export function migratePassesBlob(b) {
+  if (!b || b.passMigrated) return b;
+  const c = JSON.parse(JSON.stringify(b));
+  migratePasses(c);
+  return c;
+}
+
 export function merge(local, remote) {
-  if (!remote) return local;
-  if (!local) return remote;
+  if (!remote) return migratePassesBlob(local);
+  if (!local) return migratePassesBlob(remote);
+  local = migratePassesBlob(local);
+  remote = migratePassesBlob(remote);
   const out = JSON.parse(JSON.stringify(local));
   out.cards = out.cards || {};
   out.book = out.book || {};
@@ -97,6 +131,14 @@ export function merge(local, remote) {
   out.tests = Object.keys(tests).map((k) => tests[k]).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-40);
   out.rounds = out.rounds || {};
   Object.keys(remote.rounds || {}).forEach((k) => { out.rounds[k] = newer(out.rounds[k], remote.rounds[k]); });
+  out.passes = out.passes || {};
+  Object.keys(remote.passes || {}).forEach((unit) => {
+    out.passes[unit] = out.passes[unit] || {};
+    Object.keys(remote.passes[unit] || {}).forEach((word) => {
+      out.passes[unit][word] = newer(out.passes[unit][word], remote.passes[unit][word]);
+    });
+  });
+  out.passMigrated = !!(out.passMigrated || remote.passMigrated);
   out.selection = newer(out.selection, remote.selection);
   if (remote.settings) out.settings = newer(out.settings, remote.settings);
 
@@ -114,10 +156,14 @@ export function merge(local, remote) {
       if (cu) Object.keys(cu.words || {}).forEach((w) => { if (before(cu.words[w].updatedAt)) delete cu.words[w]; });
     };
     if (rs.type === "all") {
+      Object.keys(out.passes || {}).forEach((u) => {
+        Object.keys(out.passes[u] || {}).forEach((w) => { if (before(out.passes[u][w].updatedAt)) delete out.passes[u][w]; });
+      });
       out.tests = (out.tests || []).filter((t) => !before(t.at));
       Object.keys(out.cards).forEach((u) => CARD_MODES.forEach((m) => clearCards(u, m)));
       Object.keys(out.book).forEach((u) => clearBook(u));
     } else if (rs.type === "unit") {
+      if (out.passes && out.passes[rs.unit]) Object.keys(out.passes[rs.unit]).forEach((w) => { if (before(out.passes[rs.unit][w].updatedAt)) delete out.passes[rs.unit][w]; });
       CARD_MODES.forEach((m) => clearCards(rs.unit, m));
       clearBook(rs.unit);
     } else if (rs.type === "unitMode") {
@@ -166,7 +212,7 @@ export default async (request) => {
     if (!data || !data.blob || typeof data.blob !== "object" || Array.isArray(data.blob)) return json({ ok: false, error: "no blob" }, 400);
     const learner = cleanLearner(data.learner || data.blob.learner);
     const existing = await readBlob(learner);
-    const merged = existing ? merge(data.blob, existing) : data.blob;
+    const merged = existing ? merge(data.blob, existing) : migratePassesBlob(data.blob);
     await store().setJSON(learner, merged);
     return json({ ok: true, learner, blob: merged });
   }
