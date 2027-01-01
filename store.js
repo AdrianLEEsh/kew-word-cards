@@ -379,6 +379,22 @@
       }
     }
     blob.resets.push(Object.assign({ at: t }, scope));
+    try {
+      const key = "kew-cards-active-sessions-v1";
+      const active = JSON.parse(store.getItem(key) || "{}");
+      Object.keys(active).forEach(k => {
+        let id = [];
+        try { id = JSON.parse(k); } catch (e) {}
+        const item = active[k] || {};
+        const matches = scope.type === "all" || (
+          id[0] === learnerName() && Array.isArray(item.units) && item.units.indexOf(String(scope.unit)) >= 0 &&
+          (scope.type === "unit" || (scope.type === "unitMode" && Array.isArray(id[3]) && id[3].indexOf(scope.mode) >= 0))
+        );
+        if (matches) delete active[k];
+      });
+      if (Object.keys(active).length) store.setItem(key, JSON.stringify(active));
+      else store.removeItem(key);
+    } catch (e) {}
     blob.updatedAt = t;
     if (blob.resets.length > 200) blob.resets = blob.resets.slice(-200);
     writeBlob(blob);

@@ -22,6 +22,7 @@
 | app.js | 화면 동작, 타이머 상수 |
 | store.js | 기록 저장과 동기화. 모든 기록 읽기/쓰기가 여기를 거칩니다 |
 | style.css | 모양 |
+| manifest.webmanifest, icon-180.png, icon-192.png, icon-512.png | 홈 화면에 추가하는 앱 설정과 아이콘 |
 | netlify.toml | Netlify 설정. 공개 폴더는 루트, 함수 폴더는 netlify-functions |
 | package.json, package-lock.json | 함수가 쓰는 @netlify/blobs |
 | netlify-functions/records.mjs | /api/records 함수 |
@@ -193,6 +194,18 @@
 - 함수는 Netlify Blobs 저장소 kew-records 에 학습자 이름으로 저장합니다.
 - 함수는 JSON이 약 200KB를 넘으면 거절합니다. 학습자 이름은 한글, 영문, 숫자, 공백, _ - 만 남기고 30자까지 씁니다.
 - 외부 글꼴, CDN, 분석 도구는 쓰지 않습니다.
+
+## 새로고침과 이어서 풀기
+
+- html과 body에 overscroll-behavior-y: none을 적용해 화면 위에서 당겨 새로고침하는 동작을 막습니다. 페이지 스크롤 자체는 막지 않습니다. 사이트에서 홈 화면 앱으로 열면 주소창 새로고침도 없어집니다.
+- 공부 화면은 진행 중인 공부를 이 기기의 localStorage kew-cards-active-sessions-v1에 저장합니다. 다른 기기와 동기화하지 않습니다.
+- 책 문제는 시작할 때, 답을 고를 때, 다음 문제로 넘어갈 때 저장합니다. 고른 단원, 문제 순서, 현재 문제, 고른 답, 틀린 문제만 다시 풀기 상태를 저장합니다. 같은 단원과 순서로 다시 열면 자동으로 이어집니다. 이미 답한 문제는 답과 피드백을 그대로 보여 주고 기록을 다시 남기지 않습니다.
+- 단어카드도 현재 테스트의 장수와 맞음·틀림·시간초과·미응답 수를 저장합니다. 라운드는 기존 라운드 저장을 그대로 씁니다. 정답을 연 상태에서 새로고침하면 정답 화면이 다시 열리고, 그 화면의 시간은 다시 시작합니다.
+- 공부를 끝내거나 단어카드 목록으로 돌아가는 링크를 누르면 진행 상태를 지웁니다. 기록 화면에서 해당 기록을 초기화해도 그 기기의 진행 상태를 지웁니다.
+
+## 홈 화면 앱
+
+모든 HTML 페이지에 manifest.webmanifest와 Apple 홈 화면 설정을 넣었습니다. iPad나 iPhone의 Safari에서 공유 → 홈 화면에 추가로 열 수 있습니다. 아이콘은 파란 배경(#2f6fed)에 KEW가 적힌 180, 192, 512px PNG입니다. 홈 화면 앱은 Safari와 별도 저장 공간을 쓸 수 있으며, 학습 기록은 Netlify 서버에서 동기화됩니다. 화면 안의 링크는 상대 경로라 GitHub Pages에서도 이동할 수 있습니다. manifest의 start_url과 scope는 Netlify 주소 기준인 / 입니다.
 
 ## 배포
 

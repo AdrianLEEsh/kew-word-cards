@@ -417,7 +417,8 @@
     document.title = selected.map(u => u.label).join(", ") + " · " + modeLabel + " · KEW 단어카드";
 
     if (mode === "book") {
-      startBook(q.get("order") === "shuffle" ? "shuffle" : "order");
+      const order = q.get("order") === "shuffle" ? "shuffle" : "order";
+      if (!restoreBook(order)) startBook(order);
     } else {
       WORDS = [];
       selected.forEach(u => (u.words || []).forEach(w => {
@@ -659,6 +660,9 @@
   }
 
   function showCurrent() {
+    cardGraded = false;
+    cardAnswerState = null;
+    if (activeSessionId && mode !== "book" && activeRunning) saveCardProgress();
     const key = roundState.queue[roundState.index];
     current = findCard(key);
     if (!current) {
@@ -713,6 +717,7 @@
     $("stats").innerHTML = html;
   }
 
+  let cardGraded = false;
   function nextCard() {
     if (!roundState) ensureRound();
     showCurrent();
@@ -790,7 +795,10 @@
 
   function renderAnswer(timeout) {
     stopTimer();
+    if (leavingSession) return;
     timedOut = !!timeout;
+    cardAnswerState = { key: roundState.queue[roundState.index], timeout: !!timeout };
+    saveCardProgress();
     const w = current;
     let html = roundIndicator() + "<div class='section'>" + unitTag(w.label) + "정답</div>";
     if (timedOut) html += "<div class='timeout-msg'>시간 초과</div><div class='timeout-note'>시간이 지나서 이 카드는 틀린 것으로 기록돼요.</div>";
@@ -862,6 +870,8 @@
   });
 
   function grade(ok, unanswered) {
+    if (leavingSession || cardGraded) return;
+    cardGraded = true;
     stopAnswerTimer();
     const rec = Object.assign({}, recOf(current.unit, current.cardMode, current.word));
     if (timedOut) {
@@ -898,6 +908,7 @@
       session.missed.push({ unit: current.unit, label: current.label, word: current.word, ko: current.ko, mode: current.cardMode });
     }
     if (session.done >= TEST_LENGTH) {
+      clearActive();
       finishTest();
       return;
     }
@@ -1023,12 +1034,121 @@
   function startCards() {
     $("quiz").classList.remove("hidden");
     session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
+    activeSessionId = sessionIdentity("");
+    const saved = readActive();
+    let restoredAnswer = null;
+    if (saved && saved.type === "cards" && saved.session && Number.isInteger(saved.session.done) &&
+        saved.session.done >= 0 && saved.session.done < TEST_LENGTH && Array.isArray(saved.session.missed)) {
+      session = Object.assign(session, saved.session);
+      restoredAnswer = saved.answer;
+    }
     nextCard();
+    if (restoredAnswer && current && restoredAnswer.key === roundState.queue[roundState.index]) {
+      renderAnswer(!!restoredAnswer.timeout);
+    } else {
+      saveCardProgress();
+    }
     window.KEWRound = {
       constants: { WEAK_WEIGHT: WEAK_WEIGHT, KNOWN_WEIGHT: KNOWN_WEIGHT, KNOWN_EVERY: KNOWN_EVERY, KNOWN_MAX_GAP: KNOWN_MAX_GAP, MIN_SPACING: MIN_SPACING, MIN_ROUND: MIN_ROUND },
       buildRound: function (prev) { return buildRound(prev); },
       state: function () { return roundState; }
     };
+  }
+
+  // ===== 진행 중인 공부: 새로고침해도 이 기기에서 이어가기 =====
+  const ACTIVE_KEY = "kew-cards-active-sessions-v1";
+  let activeSessionId = null;
+  let activeRunning = false;
+  let leavingSession = false;
+  let savedBookAnswers = {};
+  let cardAnswerState = null;
+
+  function activeSessions() {
+    try {
+      const v = JSON.parse(localStorage.getItem(ACTIVE_KEY) || "{}");
+      return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+    } catch (e) { return {}; }
+  }
+  function writeActiveSessions(all) {
+    try {
+      if (Object.keys(all).length) localStorage.setItem(ACTIVE_KEY, JSON.stringify(all));
+      else localStorage.removeItem(ACTIVE_KEY);
+    } catch (e) {}
+  }
+  function sessionLearner() {
+    try { return localStorage.getItem("kew-cards-learner") || "세연"; } catch (e) { return "세연"; }
+  }
+  function sessionIdentity(order) {
+    return JSON.stringify([sessionLearner(), stage, selected.map(u => u.id), mode === "book" ? ["book"] : cardModes, mode === "book" ? order : ""]);
+  }
+  function saveActive(data) {
+    if (!activeSessionId || leavingSession) return;
+    const all = activeSessions();
+    all[activeSessionId] = Object.assign({ version: 1, units: selected.map(u => u.id), savedAt: Date.now() }, data);
+    writeActiveSessions(all);
+    activeRunning = true;
+  }
+  function clearActive() {
+    if (activeSessionId) {
+      const all = activeSessions();
+      delete all[activeSessionId];
+      writeActiveSessions(all);
+    }
+    activeRunning = false;
+  }
+  function readActive() {
+    if (!activeSessionId) return null;
+    const v = activeSessions()[activeSessionId];
+    return v && v.version === 1 ? v : null;
+  }
+  function saveBookProgress() {
+    saveActive({
+      type: "book",
+      order: bOrder,
+      questions: EXQ.map(q => q.qid),
+      index: bIndex,
+      answers: savedBookAnswers,
+      score: bScore,
+      wrong: bWrong.slice(),
+      retryWrong: !!bSubset
+    });
+  }
+  function restoreBook(order) {
+    activeSessionId = sessionIdentity(order);
+    const v = readActive();
+    if (!v) return false;
+    try {
+      const lookup = {};
+      buildQuestions("order").forEach(q => { lookup[q.qid] = q; });
+      if (v.type !== "book" || v.order !== order || !Array.isArray(v.questions) || !v.questions.length ||
+          !v.questions.every(k => lookup[k]) || new Set(v.questions).size !== v.questions.length ||
+          !Number.isInteger(v.index) || v.index < 0 || v.index >= v.questions.length ||
+          !v.answers || typeof v.answers !== "object" || !Array.isArray(v.wrong)) throw new Error("invalid");
+      for (const [idx, choice] of Object.entries(v.answers)) {
+        const n = Number(idx);
+        if (!Number.isInteger(n) || n < 0 || n > v.index || !Number.isInteger(choice) || choice < 0 || choice >= lookup[v.questions[n]].options.length) throw new Error("invalid answer");
+      }
+      if (!v.wrong.every(i => Number.isInteger(i) && i >= 0 && i <= v.index)) throw new Error("invalid wrong");
+      bOrder = order;
+      EXQ = v.questions.map(k => lookup[k]);
+      bSubset = v.retryWrong ? EXQ.slice() : null;
+      bScored = false;
+      bIndex = v.index;
+      savedBookAnswers = Object.assign({}, v.answers);
+      bScore = EXQ.reduce((n, q, i) => n + (savedBookAnswers[i] === q.answer ? 1 : 0), 0);
+      bWrong = v.wrong.slice();
+      bAnswered = false;
+      $("book").classList.remove("hidden");
+      renderBook();
+      return true;
+    } catch (e) {
+      clearActive();
+      return false;
+    }
+  }
+  function saveCardProgress() {
+    if (session.done >= TEST_LENGTH) { clearActive(); return; }
+    saveActive({ type: "cards", session: session, answer: cardAnswerState });
   }
 
   let EXQ = [];
@@ -1059,6 +1179,9 @@
     EXQ = bSubset ? bSubset.slice() : buildQuestions(bOrder);
     bScored = false;
     bIndex = 0; bScore = 0; bAnswered = false; bWrong = [];
+    savedBookAnswers = {};
+    activeSessionId = sessionIdentity(bOrder);
+    saveBookProgress();
     $("book").classList.remove("hidden");
     renderBook();
   }
@@ -1066,6 +1189,7 @@
   function renderBook() {
     const qs = EXQ;
     if (bIndex >= qs.length) {
+      clearActive();
       if (!bScored) {
         bScored = true;
         if (!bSubset) {
@@ -1128,26 +1252,42 @@
     html += "<div class='row hidden' id='nextrow'><button class='big primary' id='bnext'>" + (bIndex + 1 >= qs.length ? "결과 보기" : "다음") + "</button></div>";
     $("bookcard").innerHTML = html;
     bAnswered = false;
+    function showBookAnswer(i) {
+      const ok = i === q.answer;
+      Array.from(document.querySelectorAll("#bookcard .opt")).forEach(b => {
+        b.disabled = true;
+        const bi = Number(b.getAttribute("data-i"));
+        if (bi === q.answer) b.classList.add("correct");
+        else if (bi === i) b.classList.add("wrong");
+      });
+      $("fb").textContent = ok ? "맞았어요!" : "틀렸어요. 정답: " + q.options[q.answer];
+      $("fb").style.color = ok ? "#1f9d55" : "#d64545";
+      $("nextrow").classList.remove("hidden");
+    }
     Array.from(document.querySelectorAll("#bookcard .opt")).forEach(btn => {
       btn.onclick = () => {
-        if (bAnswered) return;
+        if (bAnswered || leavingSession) return;
         bAnswered = true;
         const i = Number(btn.getAttribute("data-i"));
         const ok = i === q.answer;
         if (ok) bScore += 1; else bWrong.push(bIndex);
+        savedBookAnswers[bIndex] = i;
         S.recordAnswer(q.unit, q.qid, ok);
-        Array.from(document.querySelectorAll("#bookcard .opt")).forEach(b => {
-          b.disabled = true;
-          const bi = Number(b.getAttribute("data-i"));
-          if (bi === q.answer) b.classList.add("correct");
-          else if (bi === i) b.classList.add("wrong");
-        });
-        $("fb").textContent = ok ? "맞았어요!" : "틀렸어요. 정답: " + q.options[q.answer];
-        $("fb").style.color = ok ? "#1f9d55" : "#d64545";
-        $("nextrow").classList.remove("hidden");
+        saveBookProgress();
+        showBookAnswer(i);
       };
     });
-    $("bnext").onclick = () => { bIndex += 1; renderBook(); };
+    if (Object.prototype.hasOwnProperty.call(savedBookAnswers, bIndex)) {
+      bAnswered = true;
+      showBookAnswer(savedBookAnswers[bIndex]);
+    }
+    $("bnext").onclick = () => {
+      if (!bAnswered || leavingSession) return;
+      bIndex += 1;
+      if (bIndex >= qs.length) clearActive();
+      else saveBookProgress();
+      renderBook();
+    };
   }
 
 
@@ -1331,6 +1471,24 @@
     document.addEventListener("kew-records-synced", render);
   }
 
+  document.addEventListener("click", e => {
+    if (document.body.getAttribute("data-page") !== "study") return;
+    const link = e.target.closest && e.target.closest("a[href]");
+    if (!link) return;
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    const target = new URL(link.getAttribute("href"), location.href);
+    const here = new URL(location.href);
+    const base = here.pathname.replace(/[^/]*$/, "");
+    if (target.origin === here.origin && [base, base + "index.html", base + "index"].indexOf(target.pathname) >= 0) {
+      clearActive();
+      leavingSession = true;
+      stopTimer();
+      stopAnswerTimer();
+    }
+  });
+  window.addEventListener("pageshow", e => {
+    if (e.persisted && leavingSession) location.reload();
+  });
   document.addEventListener("DOMContentLoaded", () => {
   const page = document.body.getAttribute("data-page");
     if (page === "index") initIndex();
