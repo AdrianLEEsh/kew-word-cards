@@ -220,3 +220,5 @@ h2 { font-size: clamp(20px, 3.4vw, 24px); }
   .check.review { grid-column: span 2; }
 }
 .answer-timer .timer-fill { background: #f0a202; }
+
+.round-ind { font-size: 14px; color: #5b6b82; margin: 0 0 6px; font-weight: 600; }

@@ -87,7 +87,7 @@
   }
 
   function emptyBlob() {
-    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, selection: null, resets: [] };
+    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, rounds: {}, selection: null, resets: [] };
   }
 
   function readBlob() {
@@ -99,6 +99,7 @@
           b.cards = b.cards || {};
           b.book = b.book || {};
           b.lastCard = b.lastCard || {};
+          b.rounds = b.rounds || {};
           b.resets = b.resets || [];
           if (!b.learner) b.learner = learnerName();
           return b;
@@ -174,7 +175,10 @@
     blob.cards[unit] = blob.cards[unit] || {};
     const u = blob.cards[unit][mode] || { words: {}, last: null };
     const t = now();
+    const prev = u.words[word] || {};
     u.words[word] = { weight: rec.weight, correct: rec.correct || 0, wrong: rec.wrong || 0, timeout: rec.timeout || 0, unanswered: rec.unanswered || 0, updatedAt: t };
+    const seen = rec.lastSeenRound != null ? rec.lastSeenRound : prev.lastSeenRound;
+    if (seen != null) u.words[word].lastSeenRound = seen;
     u.updatedAt = t;
     blob.cards[unit][mode] = u;
     writeBlob(blob);
@@ -195,6 +199,36 @@
     reload();
     blob.lastCard[mode] = { value: value, updatedAt: now() };
     writeBlob(blob, false);
+  }
+
+  // 라운드 진행 상태. key = 고른 단원 + 방법.
+  function getRoundState(key) {
+    reload();
+    const r = blob.rounds && blob.rounds[key];
+    return r ? JSON.parse(JSON.stringify(r)) : null;
+  }
+  function setRoundState(key, state) {
+    reload();
+    blob.rounds = blob.rounds || {};
+    blob.rounds[key] = Object.assign({}, state, { updatedAt: now() });
+    writeBlob(blob, false);
+  }
+  function clearRoundStates() {
+    reload();
+    blob.rounds = {};
+    writeBlob(blob, false);
+  }
+  // 카드가 나온 라운드 번호를 기록합니다. 비중은 바꾸지 않습니다.
+  function markSeen(unit, mode, word, round) {
+    reload();
+    blob.cards[unit] = blob.cards[unit] || {};
+    const u = blob.cards[unit][mode] || { words: {}, last: null };
+    const w = Object.assign({ weight: 1, correct: 0, wrong: 0 }, u.words[word] || {});
+    w.lastSeenRound = round;
+    w.updatedAt = now();
+    u.words[word] = w;
+    blob.cards[unit][mode] = u;
+    writeBlob(blob);
   }
 
   // ---------- 책 문제 ----------
@@ -310,6 +344,7 @@
   window.KEWStore = {
     isPersistent: () => storageOK,
     getCardUnit, getWord, saveWord, setUnitLast, getLastCard, setLastCard,
+    getRoundState, setRoundState, clearRoundStates, markSeen,
     getBook, recordAnswer, recordScore,
     getSelection, setSelection,
     reset, getBlob, setLearner, getSettings, setSettings
@@ -339,6 +374,17 @@
     if (!b) return a;
     return String(b.updatedAt || "") > String(a.updatedAt || "") ? b : a;
   }
+  function mergeWord(a, b) {
+    let win = newer(a, b);
+    if (!a || !b) return win;
+    const other = win === a ? b : a;
+    if (win.lastSeenRound == null && other.lastSeenRound != null) {
+      win = Object.assign({}, win, { lastSeenRound: other.lastSeenRound });
+    } else if (win.lastSeenRound != null && other.lastSeenRound != null && other.lastSeenRound > win.lastSeenRound) {
+      win = Object.assign({}, win, { lastSeenRound: other.lastSeenRound });
+    }
+    return win;
+  }
   function merge(local, remote) {
     if (!remote) return local;
     if (!local) return remote;
@@ -360,7 +406,7 @@
         const l = out.cards[unit][mode];
         if (!l) { out.cards[unit][mode] = r; return; }
         const words = Object.assign({}, l.words);
-        Object.keys(r.words || {}).forEach(w => { words[w] = newer(words[w], r.words[w]); });
+        Object.keys(r.words || {}).forEach(w => { words[w] = mergeWord(words[w], r.words[w]); });
         const rNewer = String(r.updatedAt || "") > String(l.updatedAt || "");
         out.cards[unit][mode] = { words: words, last: rNewer ? r.last : l.last, updatedAt: rNewer ? r.updatedAt : l.updatedAt };
       });
@@ -379,6 +425,8 @@
       out.book[unit] = m;
     });
     Object.keys(remote.lastCard || {}).forEach(m => { out.lastCard[m] = newer(out.lastCard[m], remote.lastCard[m]); });
+    out.rounds = out.rounds || {};
+    Object.keys(remote.rounds || {}).forEach(k => { out.rounds[k] = newer(out.rounds[k], remote.rounds[k]); });
     out.selection = newer(out.selection, remote.selection);
     if (remote.settings) out.settings = newer(out.settings, remote.settings);
 

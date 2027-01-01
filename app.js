@@ -9,6 +9,14 @@
     speeds: { slow: 1.2, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
   };
   const ANSWER_SCREEN_SECONDS = 4; // 정답 화면을 보여 주는 시간. 속도 설정과 상관없이 4초
+  // ===== 라운드 출제 설정 =====
+  const WEAK_WEIGHT = 1.5;   // 이 비중 이상이면 약한 카드: 같은 라운드에 한 번 더
+  const KNOWN_WEIGHT = 0.25; // 이 비중 이하이면 잘 아는 카드: 약 3라운드에 한 번
+  const KNOWN_EVERY = 3;     // 잘 아는 카드는 마지막 등장 후 이만큼 라운드가 지나야 다시 나옴
+  const KNOWN_MAX_GAP = 4;   // 잘 아는 카드도 마지막 등장 후 이 라운드가 되면 반드시 나옴
+  const MIN_SPACING = 5;     // 약한 카드의 두 번째 등장은 첫 등장보다 최소 이만큼 뒤
+  const MIN_ROUND = 5;       // 라운드 카드가 이보다 적으면 건너뛴 카드로 채움
+  // ============================
   // ======================================================
 
   const MODES = {
@@ -330,18 +338,204 @@
     S.setUnitLast(card.unit, card.cardMode, card.word);
   }
 
-  function pick() {
-    const last = getLast();
-    const pool = WORDS.filter(w => WORDS.length === 1 || cardKey(w) !== last);
-    const weights = pool.map(w => { const r = recOf(w.unit, w.cardMode, w.word); return r.weight || 1; });
+  // ---------- 하이브리드 라운드 ----------
+  // 카드 = 단원+단어+방법. 혼합 방법에서는 단어마다 라운드당 방법 하나를 고릅니다.
+  let roundState = null;
+
+  function roundKey() {
+    return selected.map(u => u.id).join(",") + "|" + cardModes.join("+");
+  }
+  function wordId(w) { return w.unit + ":" + w.word; }
+  function weightOf(unit, mode, word) {
+    const r = recOf(unit, mode, word);
+    return r.weight == null ? 1 : r.weight;
+  }
+  function shuffle(arr) {
+    for (let i = arr.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = arr[i]; arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+  function uniqueWords() {
+    const seen = {};
+    const out = [];
+    WORDS.forEach(w => {
+      const k = wordId(w);
+      if (seen[k]) return;
+      seen[k] = true;
+      out.push({ unit: w.unit, word: w.word, label: w.label });
+    });
+    return out;
+  }
+  // 고른 방법 중 하나를 무작위로 고르되, 그 단어의 비중이 높은 방법을 더 자주 고릅니다.
+  function chooseMode(unit, word) {
+    if (cardModes.length === 1) return cardModes[0];
+    const weights = cardModes.map(m => Math.max(0.1, weightOf(unit, m, word)));
     let total = 0;
     weights.forEach(x => { total += x; });
     let r = Math.random() * total;
-    for (let i = 0; i < pool.length; i++) {
+    for (let i = 0; i < cardModes.length; i++) {
       r -= weights[i];
-      if (r <= 0) return pool[i];
+      if (r <= 0) return cardModes[i];
     }
-    return pool[pool.length - 1];
+    return cardModes[cardModes.length - 1];
+  }
+  function findCard(key) {
+    return WORDS.find(w => cardKey(w) === key) || null;
+  }
+  function adjacentDup(deck) {
+    for (let i = 1; i < deck.length; i++) if (deck[i] === deck[i - 1]) return true;
+    return false;
+  }
+  function spacingOk(deck) {
+    const pos = {};
+    for (let i = 0; i < deck.length; i++) {
+      if (pos[deck[i]] == null) pos[deck[i]] = i;
+      else if (i - pos[deck[i]] < MIN_SPACING && deck.length >= MIN_SPACING + 1) return false;
+    }
+    return true;
+  }
+  function insertExtra(deck, key) {
+    const first = deck.indexOf(key);
+    if (first < 0) return;
+    const options = [];
+    for (let pos = 0; pos <= deck.length; pos++) {
+      const newFirst = pos <= first ? first + 1 : first;
+      const extraAt = pos;
+      const dist = Math.abs(extraAt - newFirst);
+      const after = extraAt > newFirst;
+      const prev = pos > 0 ? deck[pos - 1] : null;
+      const next = pos < deck.length ? deck[pos] : null;
+      const adj = prev === key || next === key;
+      options.push({ pos: pos, dist: dist, after: after, adj: adj });
+    }
+    let good = options.filter(o => o.after && o.dist >= MIN_SPACING && !o.adj);
+    if (!good.length) {
+      const pool = options.filter(o => !o.adj);
+      if (!pool.length) return; // 붙여서라도 넣을 자리가 없으면 추가하지 않음
+      let best = 0;
+      pool.forEach(o => { if (o.dist > best) best = o.dist; });
+      good = pool.filter(o => o.dist === best);
+      const afters = good.filter(o => o.after);
+      if (afters.length) good = afters;
+    }
+    const pickOne = good[Math.floor(Math.random() * good.length)];
+    deck.splice(pickOne.pos, 0, key);
+  }
+  function placeCard(deck, key) {
+    for (let pos = deck.length; pos >= 0; pos--) {
+      const prev = pos > 0 ? deck[pos - 1] : null;
+      const next = pos < deck.length ? deck[pos] : null;
+      if (prev !== key && next !== key) {
+        deck.splice(pos, 0, key);
+        return;
+      }
+    }
+    deck.push(key);
+  }
+  function avoidBoundary(deck, prevLast) {
+    if (!prevLast || deck.length < 2 || deck[0] !== prevLast) return;
+    for (let i = 1; i < deck.length; i++) {
+      if (deck[i] === prevLast) continue;
+      const copy = deck.slice();
+      copy[0] = deck[i];
+      copy[i] = deck[0];
+      if (copy[0] === prevLast) continue;
+      if (adjacentDup(copy)) continue;
+      if (!spacingOk(copy)) continue;
+      deck.splice(0, deck.length, ...copy);
+      return;
+    }
+    // 바꿀 카드가 없으면 첫 카드를 뒤로 옮깁니다.
+    const first = deck.shift();
+    for (let pos = 1; pos <= deck.length; pos++) {
+      const trial = deck.slice();
+      trial.splice(pos, 0, first);
+      if (trial[0] === prevLast) continue;
+      if (adjacentDup(trial)) continue;
+      deck.splice(0, deck.length, ...trial);
+      return;
+    }
+    deck.unshift(first);
+  }
+
+  function buildRound(prev) {
+    const n = (prev && prev.n ? prev.n : 0) + 1;
+    const prevLast = prev && prev.queue && prev.queue.length ? prev.queue[prev.queue.length - 1] : (prev && prev.prevLast) || null;
+    const chosen = uniqueWords().map(w => {
+      const cm = chooseMode(w.unit, w.word);
+      const rec = recOf(w.unit, cm, w.word);
+      return {
+        key: w.unit + ":" + w.word + ":" + cm,
+        weight: rec.weight == null ? 1 : rec.weight,
+        lastSeen: rec.lastSeenRound
+      };
+    });
+    const included = [];
+    const skipped = [];
+    chosen.forEach(c => {
+      if (c.weight <= KNOWN_WEIGHT && c.lastSeen != null) {
+        const gap = n - c.lastSeen;
+        if (gap < KNOWN_EVERY && gap < KNOWN_MAX_GAP) { skipped.push(c); return; }
+      }
+      included.push(c);
+    });
+    const deck = shuffle(included.map(c => c.key));
+    const base = deck.slice();
+    base.forEach(key => {
+      const c = included.find(x => x.key === key);
+      if (c && c.weight >= WEAK_WEIGHT) insertExtra(deck, key);
+    });
+    if (deck.length < MIN_ROUND && skipped.length) {
+      skipped.sort((a, b) => a.weight - b.weight || Math.random() - 0.5);
+      for (let i = 0; i < skipped.length && deck.length < MIN_ROUND; i++) placeCard(deck, skipped[i].key);
+    }
+    avoidBoundary(deck, prevLast);
+    // 혹시 남은 연속 중복이 있으면 뒤쪽 카드를 옮깁니다.
+    for (let i = 1; i < deck.length; i++) {
+      if (deck[i] !== deck[i - 1]) continue;
+      const key = deck[i];
+      deck.splice(i, 1);
+      let placed = false;
+      for (let pos = i + 1; pos <= deck.length; pos++) {
+        const trial = deck.slice();
+        trial.splice(pos, 0, key);
+        if (!adjacentDup(trial) && trial[0] !== prevLast) { deck.splice(0, deck.length, ...trial); placed = true; break; }
+      }
+      if (!placed) deck.splice(i, 0, key);
+    }
+    return { n: n, queue: deck, index: 0, prevLast: prevLast };
+  }
+
+  function saveRound() {
+    if (!roundState) return;
+    S.setRoundState(roundKey(), roundState);
+  }
+
+  function ensureRound() {
+    const saved = S.getRoundState(roundKey());
+    if (saved && saved.queue && saved.queue.length && saved.index < saved.queue.length && saved.queue.every(k => findCard(k))) {
+      roundState = saved;
+      return;
+    }
+    const prev = saved && saved.queue && saved.queue.length ? { n: saved.n, queue: saved.queue, prevLast: saved.queue[saved.queue.length - 1] } : saved;
+    roundState = buildRound(prev);
+    saveRound();
+  }
+
+  function showCurrent() {
+    const key = roundState.queue[roundState.index];
+    current = findCard(key);
+    if (!current) {
+      roundState = buildRound(roundState);
+      current = findCard(roundState.queue[0]);
+    }
+    setLast(current);
+    const parts = key.split(":");
+    S.markSeen(current.unit, current.cardMode, current.word, roundState.n);
+    renderQuestion();
+    renderStats();
   }
 
   function renderStats() {
@@ -357,16 +551,29 @@
   }
 
   function nextCard() {
-    current = pick();
-    setLast(current);
-    renderQuestion();
-    renderStats();
+    if (!roundState) ensureRound();
+    showCurrent();
+  }
+
+  function advanceRound() {
+    roundState.index += 1;
+    if (roundState.index >= roundState.queue.length) {
+      const finished = roundState;
+      roundState = buildRound({ n: finished.n, queue: finished.queue });
+    }
+    saveRound();
+    showCurrent();
+  }
+
+  function roundIndicator() {
+    if (!roundState) return "";
+    return "<div class='round-ind'>라운드 " + roundState.n + " · " + (roundState.index + 1) + "/" + roundState.queue.length + "</div>";
   }
 
   function renderQuestion() {
     const w = current;
     const cm = w.cardMode;
-    let html = "<div class='section'>" + unitTag(w.label) + esc(MODES[cm]) + "</div>";
+    let html = roundIndicator() + "<div class='section'>" + unitTag(w.label) + esc(MODES[cm]) + "</div>";
     if (cm === "ko2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
@@ -418,7 +625,7 @@
     stopTimer();
     timedOut = !!timeout;
     const w = current;
-    let html = "<div class='section'>" + unitTag(w.label) + "정답</div>";
+    let html = roundIndicator() + "<div class='section'>" + unitTag(w.label) + "정답</div>";
     if (timedOut) html += "<div class='timeout-msg'>시간 초과</div><div class='timeout-note'>시간이 지나서 이 카드는 틀린 것으로 기록돼요.</div>";
     html += "<div class='answer-word'>" + esc(w.word) + "</div>";
     html += "<div class='ko'>" + esc(w.ko) + "</div>";
@@ -511,7 +718,7 @@
     }
     S.saveWord(current.unit, current.cardMode, current.word, rec);
     session.done += 1;
-    nextCard();
+    advanceRound();
   }
 
   function startCards() {
@@ -522,11 +729,18 @@
       const modeNames = cardModes.map(m => MODES[m]).join(", ");
       if (confirm(names + "의 '" + modeNames + "' 기록을 지울까요?")) {
         selected.forEach(u => cardModes.forEach(m => S.reset({ type: "unitMode", unit: u.id, mode: m })));
+        S.clearRoundStates();
+        roundState = null;
         session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
         nextCard();
       }
     };
     nextCard();
+    window.KEWRound = {
+      constants: { WEAK_WEIGHT: WEAK_WEIGHT, KNOWN_WEIGHT: KNOWN_WEIGHT, KNOWN_EVERY: KNOWN_EVERY, KNOWN_MAX_GAP: KNOWN_MAX_GAP, MIN_SPACING: MIN_SPACING, MIN_ROUND: MIN_ROUND },
+      buildRound: function (prev) { return buildRound(prev); },
+      state: function () { return roundState; }
+    };
   }
 
   let EXQ = [];
@@ -735,7 +949,7 @@
   }
 
   document.addEventListener("DOMContentLoaded", () => {
-    const page = document.body.getAttribute("data-page");
+  const page = document.body.getAttribute("data-page");
     if (page === "index") initIndex();
     else if (page === "study") initStudy();
     else if (page === "records") initRecords();
