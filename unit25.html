@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unit 25 · KEW 단어카드</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+<a class="back" href="index.html">← 단어카드 목록으로</a>
+<h1>Unit 25</h1>
+<p class="sub">공부할 방법을 골라 주세요.</p>
+
+<section id="start">
+  <div class="modes">
+    <button class="mode" data-mode="ko2en">한글뜻 → 영어단어<span>한글 뜻을 보고 영어 단어를 떠올려요</span></button>
+    <button class="mode" data-mode="en2en">영어 뜻 → 영어단어<span>영어 뜻과 빈칸 예문을 보고 단어를 떠올려요</span></button>
+    <button class="mode" data-mode="en2ko">영어단어 → 한글뜻<span>영어 단어를 보고 한글 뜻을 떠올려요</span></button>
+    <button class="mode" data-mode="book">책 문제<span>이 단원의 책 연습 문제를 골라서 풀어요</span></button>
+  </div>
+</section>
+
+<section id="quiz" class="hidden">
+  <div class="card" id="card"></div>
+  <div id="stats"></div>
+  <div class="row">
+    <button class="big ghost" id="reset">기록 초기화</button>
+    <button class="big ghost" id="quit">방법 다시 고르기</button>
+  </div>
+</section>
+
+<section id="book" class="hidden">
+  <div class="card" id="bookcard"></div>
+  <div class="row"><button class="big ghost" id="bookquit">방법 다시 고르기</button></div>
+</section>
+
+<div class="footer-back"><a class="back" href="index.html">← 단어카드 목록으로</a></div>
+</div>
+<script>
+window.KEW_UNIT = 25;
+window.KEW_WORDS = [
+  {
+    "id": 1,
+    "word": "cupboard",
+    "pos": "n.",
+    "ko": "찬장, 찬장 같은 수납장",
+    "en": "a piece of furniture with doors and shelves used for storing dishes, food, etc.",
+    "example": "The kitchen has white cupboards."
+  },
+  {
+    "id": 2,
+    "word": "dough",
+    "pos": "n.",
+    "ko": "반죽",
+    "en": "a mixture of flour, water, etc. that is made into bread",
+    "example": "Emily rolls the dough until it is flat."
+  },
+  {
+    "id": 3,
+    "word": "housekeeper",
+    "pos": "n.",
+    "ko": "가사 도우미",
+    "en": "a person who is paid to clean and cook",
+    "example": "We pay Lucy to be our housekeeper."
+  },
+  {
+    "id": 4,
+    "word": "housework",
+    "pos": "n.",
+    "ko": "집안일",
+    "en": "the work involved in taking care of a home",
+    "example": "When Dad does the housework, he can be a bit silly."
+  },
+  {
+    "id": 5,
+    "word": "preparation",
+    "pos": "n.",
+    "ko": "준비",
+    "en": "the act or process of getting ready for something",
+    "example": "The students are practicing in preparation for a show."
+  },
+  {
+    "id": 6,
+    "word": "scale",
+    "pos": "n.",
+    "ko": "저울",
+    "en": "an instrument for weighing people or things",
+    "example": "The nurse weighs the baby on a scale."
+  },
+  {
+    "id": 7,
+    "word": "stove",
+    "pos": "n.",
+    "ko": "난로, 스토브, 가스레인지",
+    "en": "a large piece of equipment for cooking food",
+    "example": "The chef cooks using the flames on the kitchen stove."
+  },
+  {
+    "id": 8,
+    "word": "Thanksgiving",
+    "pos": "n.",
+    "ko": "추수감사절",
+    "en": "a US public holiday on the fourth Thursday in November",
+    "example": "The whole family gets together every year to celebrate Thanksgiving."
+  },
+  {
+    "id": 9,
+    "word": "triangle",
+    "pos": "n.",
+    "ko": "삼각형",
+    "en": "a shape with three straight sides",
+    "example": "The red triangle asks other drivers to slow down."
+  },
+  {
+    "id": 10,
+    "word": "yummy",
+    "pos": "adj.",
+    "ko": "맛있는",
+    "en": "very good to eat",
+    "example": "The girl thinks the cake is especially yummy."
+  },
+  {
+    "id": 11,
+    "word": "chop",
+    "pos": "v.",
+    "ko": "썰다, 잘게 자르다",
+    "en": "to cut something into smaller pieces",
+    "example": "The man chops wood for the fireplace."
+  },
+  {
+    "id": 12,
+    "word": "curry",
+    "pos": "n.",
+    "ko": "카레",
+    "en": "a spicy Indian food",
+    "example": "Do you prefer to eat curry with bread or rice?"
+  },
+  {
+    "id": 13,
+    "word": "digestion",
+    "pos": "n.",
+    "ko": "소화",
+    "en": "the process of changing food into energy in the body",
+    "example": "Eating vegetables is good for your digestion."
+  },
+  {
+    "id": 14,
+    "word": "garlic",
+    "pos": "n.",
+    "ko": "마늘",
+    "en": "a round, white vegetable with small sections",
+    "example": "We like to put garlic and butter on our bread."
+  },
+  {
+    "id": 15,
+    "word": "hunger",
+    "pos": "n.",
+    "ko": "배고픔, 굶주림",
+    "en": "the feeling caused by a need to eat",
+    "example": "Many children in the world experience hunger."
+  },
+  {
+    "id": 16,
+    "word": "protein",
+    "pos": "n.",
+    "ko": "단백질",
+    "en": "a substance in foods like meat, eggs, and fish",
+    "example": "Protein helps you build strong muscles and bones."
+  },
+  {
+    "id": 17,
+    "word": "roast",
+    "pos": "v.",
+    "ko": "굽다 (오븐이나 불에)",
+    "en": "to cook meat or vegetables in an oven or over a fire",
+    "example": "My favorite way to prepare beef is to roast it."
+  },
+  {
+    "id": 18,
+    "word": "stir",
+    "pos": "v.",
+    "ko": "젓다",
+    "en": "to move a liquid or substance around with a spoon",
+    "example": "He stirs the sauce as it cooks on the stove."
+  },
+  {
+    "id": 19,
+    "word": "supper",
+    "pos": "n.",
+    "ko": "저녁 식사",
+    "en": "a meal eaten in the evening",
+    "example": "Every evening, they eat supper together."
+  },
+  {
+    "id": 20,
+    "word": "tin",
+    "pos": "n.",
+    "ko": "깡통, 양철통",
+    "en": "a metal container with a lid used for keeping food in",
+    "example": "Mom keeps the holiday cookies in a tin."
+  }
+];
+window.KEW_EXERCISES = {
+  "unit": 25,
+  "title": "Unit 25 책 문제",
+  "questions": [
+    {
+      "section": "Exercises 1 · A 단어와 뜻 연결하기",
+      "prompt": "1. preparation 의 뜻을 고르세요.",
+      "options": [
+        "a. an instrument for weighing people or things",
+        "b. a mixture of flour, water, etc. that is made into bread",
+        "c. a person who is paid to clean and cook",
+        "d. a US public holiday on the fourth Thursday in November",
+        "e. the act or process of getting ready for something"
+      ],
+      "answer": 4
+    },
+    {
+      "section": "Exercises 1 · A 단어와 뜻 연결하기",
+      "prompt": "2. housekeeper 의 뜻을 고르세요.",
+      "options": [
+        "a. an instrument for weighing people or things",
+        "b. a mixture of flour, water, etc. that is made into bread",
+        "c. a person who is paid to clean and cook",
+        "d. a US public holiday on the fourth Thursday in November",
+        "e. the act or process of getting ready for something"
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 1 · A 단어와 뜻 연결하기",
+      "prompt": "3. dough 의 뜻을 고르세요.",
+      "options": [
+        "a. an instrument for weighing people or things",
+        "b. a mixture of flour, water, etc. that is made into bread",
+        "c. a person who is paid to clean and cook",
+        "d. a US public holiday on the fourth Thursday in November",
+        "e. the act or process of getting ready for something"
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 1 · A 단어와 뜻 연결하기",
+      "prompt": "4. scale 의 뜻을 고르세요.",
+      "options": [
+        "a. an instrument for weighing people or things",
+        "b. a mixture of flour, water, etc. that is made into bread",
+        "c. a person who is paid to clean and cook",
+        "d. a US public holiday on the fourth Thursday in November",
+        "e. the act or process of getting ready for something"
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 1 · A 단어와 뜻 연결하기",
+      "prompt": "5. Thanksgiving 의 뜻을 고르세요.",
+      "options": [
+        "a. an instrument for weighing people or things",
+        "b. a mixture of flour, water, etc. that is made into bread",
+        "c. a person who is paid to clean and cook",
+        "d. a US public holiday on the fourth Thursday in November",
+        "e. the act or process of getting ready for something"
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 1 · B 맞는 문장 고르기",
+      "prompt": "1. 맞는 문장을 고르세요.",
+      "options": [
+        "a. Everyone in a family can help out with housework.",
+        "b. Everyone thinks fried eggplant is yummy in cake."
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 1 · B 맞는 문장 고르기",
+      "prompt": "2. 맞는 문장을 고르세요.",
+      "options": [
+        "a. Red stop signs are in the shape of triangles.",
+        "b. Preparation is an important part of taking a test."
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 1 · B 맞는 문장 고르기",
+      "prompt": "3. 맞는 문장을 고르세요.",
+      "options": [
+        "a. We can bake dough into bread.",
+        "b. We can live in a cupboard."
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 1 · B 맞는 문장 고르기",
+      "prompt": "4. 맞는 문장을 고르세요.",
+      "options": [
+        "a. People usually eat fireworks at Thanksgiving.",
+        "b. A scale can show which of two items is heavier."
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 1 · B 맞는 문장 고르기",
+      "prompt": "5. 맞는 문장을 고르세요.",
+      "options": [
+        "a. Housekeepers often have celebrities come in to clean for them.",
+        "b. A stove that is on is very hot."
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 1 · C 알맞은 단어 고르기",
+      "prompt": "1. Cleaning the bathroom is his least favorite part about doing ______.",
+      "options": [
+        "a. housework",
+        "b. fame",
+        "c. dough",
+        "d. Thanksgiving"
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 1 · C 알맞은 단어 고르기",
+      "prompt": "2. Please put away the clean dishes in the ______.",
+      "options": [
+        "a. triangle",
+        "b. bond",
+        "c. stove",
+        "d. cupboard"
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 1 · C 알맞은 단어 고르기",
+      "prompt": "3. The warm ______ heats up the house.",
+      "options": [
+        "a. stove",
+        "b. dough",
+        "c. scale",
+        "d. blessing"
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 1 · C 알맞은 단어 고르기",
+      "prompt": "4. We were all longing for some ______ Italian food.",
+      "options": [
+        "a. celebrity",
+        "b. yummy",
+        "c. Thanksgiving",
+        "d. housekeeper"
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 1 · C 알맞은 단어 고르기",
+      "prompt": "5. A slice of pizza is in the shape of a ______.",
+      "options": [
+        "a. preparation",
+        "b. a scale",
+        "c. triangle",
+        "d. convenience"
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 2 · A 단어와 뜻 연결하기",
+      "prompt": "1. chop 의 뜻을 고르세요.",
+      "options": [
+        "a. a metal container with a lid used for keeping food in",
+        "b. a spicy Indian food",
+        "c. the process of changing food into energy in the body",
+        "d. to cut something into smaller pieces",
+        "e. to cook meat or vegetables in an oven or over a fire"
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 2 · A 단어와 뜻 연결하기",
+      "prompt": "2. digestion 의 뜻을 고르세요.",
+      "options": [
+        "a. a metal container with a lid used for keeping food in",
+        "b. a spicy Indian food",
+        "c. the process of changing food into energy in the body",
+        "d. to cut something into smaller pieces",
+        "e. to cook meat or vegetables in an oven or over a fire"
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 2 · A 단어와 뜻 연결하기",
+      "prompt": "3. roast 의 뜻을 고르세요.",
+      "options": [
+        "a. a metal container with a lid used for keeping food in",
+        "b. a spicy Indian food",
+        "c. the process of changing food into energy in the body",
+        "d. to cut something into smaller pieces",
+        "e. to cook meat or vegetables in an oven or over a fire"
+      ],
+      "answer": 4
+    },
+    {
+      "section": "Exercises 2 · A 단어와 뜻 연결하기",
+      "prompt": "4. curry 의 뜻을 고르세요.",
+      "options": [
+        "a. a metal container with a lid used for keeping food in",
+        "b. a spicy Indian food",
+        "c. the process of changing food into energy in the body",
+        "d. to cut something into smaller pieces",
+        "e. to cook meat or vegetables in an oven or over a fire"
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 2 · A 단어와 뜻 연결하기",
+      "prompt": "5. tin 의 뜻을 고르세요.",
+      "options": [
+        "a. a metal container with a lid used for keeping food in",
+        "b. a spicy Indian food",
+        "c. the process of changing food into energy in the body",
+        "d. to cut something into smaller pieces",
+        "e. to cook meat or vegetables in an oven or over a fire"
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 2 · B 알맞은 단어 고르기",
+      "prompt": "1. ______ the paint well before you use it on the walls.",
+      "options": [
+        "a. Roast",
+        "b. Declare",
+        "c. Stir",
+        "d. Chop"
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 2 · B 알맞은 단어 고르기",
+      "prompt": "2. Some people think ______ smells bad.",
+      "options": [
+        "a. tin",
+        "b. garlic",
+        "c. protein",
+        "d. celebrities"
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 2 · B 알맞은 단어 고르기",
+      "prompt": "3. You can go to the park, but you must be home in time for ______.",
+      "options": [
+        "a. garlic",
+        "b. poverty",
+        "c. hunger",
+        "d. supper"
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 2 · B 알맞은 단어 고르기",
+      "prompt": "4. Beans are a good source of ______.",
+      "options": [
+        "a. protein",
+        "b. roast",
+        "c. blessing",
+        "d. hunger"
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 2 · B 알맞은 단어 고르기",
+      "prompt": "5. Many groups are working hard to stop ______ in the world.",
+      "options": [
+        "a. curry",
+        "b. hunger",
+        "c. shame",
+        "d. digestion"
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 2 · C 문장 이어 붙이기",
+      "prompt": "이어지는 말을 고르세요: \"1. The man who struggles with hunger ...\"",
+      "options": [
+        "a. and then stir it well.",
+        "b. garlic into small pieces.",
+        "c. and potatoes for supper.",
+        "d. collects money in a tin.",
+        "e. can make digestion difficult."
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 2 · C 문장 이어 붙이기",
+      "prompt": "이어지는 말을 고르세요: \"2. Mom roasted a chicken ...\"",
+      "options": [
+        "a. and then stir it well.",
+        "b. garlic into small pieces.",
+        "c. and potatoes for supper.",
+        "d. collects money in a tin.",
+        "e. can make digestion difficult."
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 2 · C 문장 이어 붙이기",
+      "prompt": "이어지는 말을 고르세요: \"3. The spices in the curry ...\"",
+      "options": [
+        "a. and then stir it well.",
+        "b. garlic into small pieces.",
+        "c. and potatoes for supper.",
+        "d. collects money in a tin.",
+        "e. can make digestion difficult."
+      ],
+      "answer": 4
+    },
+    {
+      "section": "Exercises 2 · C 문장 이어 붙이기",
+      "prompt": "이어지는 말을 고르세요: \"4. Chop the ...\"",
+      "options": [
+        "a. and then stir it well.",
+        "b. garlic into small pieces.",
+        "c. and potatoes for supper.",
+        "d. collects money in a tin.",
+        "e. can make digestion difficult."
+      ],
+      "answer": 1
+    },
+    {
+      "section": "Exercises 2 · C 문장 이어 붙이기",
+      "prompt": "이어지는 말을 고르세요: \"5. I add a powder that is rich in protein ...\"",
+      "options": [
+        "a. and then stir it well.",
+        "b. garlic into small pieces.",
+        "c. and potatoes for supper.",
+        "d. collects money in a tin.",
+        "e. can make digestion difficult."
+      ],
+      "answer": 0
+    },
+    {
+      "section": "Exercises 2 · C 그림에 맞는 문장 고르기",
+      "prompt": "그림 1: 냄비에 카레(매운 음식)가 끓고 있는 그림\n이 그림에 맞는 문장을 고르세요.",
+      "options": [
+        "The man who struggles with hunger collects money in a tin.",
+        "Mom roasted a chicken and potatoes for supper.",
+        "The spices in the curry can make digestion difficult.",
+        "Chop the garlic into small pieces.",
+        "I add a powder that is rich in protein and then stir it well."
+      ],
+      "answer": 2
+    },
+    {
+      "section": "Exercises 2 · C 그림에 맞는 문장 고르기",
+      "prompt": "그림 2: 컵에 가루를 넣고 있는 사람 그림\n이 그림에 맞는 문장을 고르세요.",
+      "options": [
+        "The man who struggles with hunger collects money in a tin.",
+        "Mom roasted a chicken and potatoes for supper.",
+        "The spices in the curry can make digestion difficult.",
+        "Chop the garlic into small pieces.",
+        "I add a powder that is rich in protein and then stir it well."
+      ],
+      "answer": 4
+    },
+    {
+      "section": "Exercises 2 · C 그림에 맞는 문장 고르기",
+      "prompt": "그림 3: 칼로 무언가를 잘게 써는 손 그림\n이 그림에 맞는 문장을 고르세요.",
+      "options": [
+        "The man who struggles with hunger collects money in a tin.",
+        "Mom roasted a chicken and potatoes for supper.",
+        "The spices in the curry can make digestion difficult.",
+        "Chop the garlic into small pieces.",
+        "I add a powder that is rich in protein and then stir it well."
+      ],
+      "answer": 3
+    },
+    {
+      "section": "Exercises 2 · C 그림에 맞는 문장 고르기",
+      "prompt": "그림 4: 깡통(컵)을 들고 있는 사람 그림\n이 그림에 맞는 문장을 고르세요.",
+      "options": [
+        "The man who struggles with hunger collects money in a tin.",
+        "Mom roasted a chicken and potatoes for supper.",
+        "The spices in the curry can make digestion difficult.",
+        "Chop the garlic into small pieces.",
+        "I add a powder that is rich in protein and then stir it well."
+      ],
+      "answer": 0,
+      "note": "깡통을 든 사람으로 봤어요. 조금 불확실해요."
+    },
+    {
+      "section": "Exercises 2 · C 그림에 맞는 문장 고르기",
+      "prompt": "그림 5: 구운 닭 요리 그림\n이 그림에 맞는 문장을 고르세요.",
+      "options": [
+        "The man who struggles with hunger collects money in a tin.",
+        "Mom roasted a chicken and potatoes for supper.",
+        "The spices in the curry can make digestion difficult.",
+        "Chop the garlic into small pieces.",
+        "I add a powder that is rich in protein and then stir it well."
+      ],
+      "answer": 1
+    }
+  ]
+};
+</script>
+<script src="app.js"></script>
+</body>
+</html>
