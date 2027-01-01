@@ -174,7 +174,7 @@
     blob.cards[unit] = blob.cards[unit] || {};
     const u = blob.cards[unit][mode] || { words: {}, last: null };
     const t = now();
-    u.words[word] = { weight: rec.weight, correct: rec.correct || 0, wrong: rec.wrong || 0, timeout: rec.timeout || 0, updatedAt: t };
+    u.words[word] = { weight: rec.weight, correct: rec.correct || 0, wrong: rec.wrong || 0, timeout: rec.timeout || 0, unanswered: rec.unanswered || 0, updatedAt: t };
     u.updatedAt = t;
     blob.cards[unit][mode] = u;
     writeBlob(blob);

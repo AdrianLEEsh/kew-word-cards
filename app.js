@@ -8,6 +8,7 @@
     speak: { base: 3, perSyllable: 0.3, min: 4, max: 10 },          // 영어단어→한글뜻
     speeds: { slow: 1.2, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
   };
+  const ANSWER_SCREEN_SECONDS = 4; // 정답 화면을 보여 주는 시간. 속도 설정과 상관없이 4초
   // ======================================================
 
   const MODES = {
@@ -310,7 +311,7 @@
   }
 
   let current = null;
-  let session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+  let session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
 
   function sessionKey() { return cardModes.join("+") || mode; }
   function cardKey(w) { return w.unit + ":" + w.word + ":" + w.cardMode; }
@@ -344,7 +345,7 @@
   }
 
   function renderStats() {
-    let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + " · 시간 초과 " + (session.timeout || 0) + "</div>";
+    let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + " · 시간 초과 " + (session.timeout || 0) + " · 미응답 " + (session.unanswered || 0) + "</div>";
     const multiMode = cardModes.length > 1;
     html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + (multiMode ? "<th>방법</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th></tr>";
     WORDS.forEach(w => {
@@ -378,13 +379,10 @@
     } else {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='answer-word'>" + esc(w.word) + "</div>";
-      html += "<div class='row'><button class='big ghost' id='speakQ'>🔊 듣기</button></div>";
     }
     html += "<div class='row'><button class='big primary' id='reveal'>정답 확인</button></div>";
     html = "<div class='timer' id='timerBox'><div class='timer-bar'><div class='timer-fill' id='timerFill'></div></div><div class='timer-sec' id='timerSec'></div></div>" + html;
     $("card").innerHTML = html;
-    const sq = $("speakQ");
-    if (sq) sq.onclick = () => speak(w.word);
     $("reveal").onclick = () => { stopTimer(); renderAnswer(false); };
     startTimer();
   }
@@ -429,14 +427,68 @@
     html += "<div class='example'>" + esc(w.example) + "</div>";
     html += "<div class='row'><button class='big ghost' id='speakA'>🔊 듣기</button></div>";
     html += "<div class='row'><button class='big ok' id='got'>맞았어요</button><button class='big bad' id='miss'>틀렸어요</button></div>";
+    html = "<div class='timer answer-timer' id='answerTimerBox'><div class='timer-bar'><div class='timer-fill' id='answerTimerFill'></div></div><div class='timer-sec' id='answerTimerSec'></div></div>" + html;
     $("card").innerHTML = html;
     $("speakA").onclick = () => speak(w.word + ". " + w.example);
     $("got").onclick = () => grade(true);
     $("miss").onclick = () => grade(false);
     speak(w.word);
+    startAnswerTimer();
   }
 
-  function grade(ok) {
+  let answerTimerId = null;
+  let answerLeftMs = 0;
+  let answerEnd = 0;
+  let answerRunning = false;
+
+  function stopAnswerTimer() {
+    if (answerTimerId) { clearInterval(answerTimerId); answerTimerId = null; }
+    answerRunning = false;
+  }
+  function paintAnswerTimer() {
+    const left = Math.max(0, (answerEnd - Date.now()) / 1000);
+    if ($("answerTimerSec")) $("answerTimerSec").textContent = Math.ceil(left) + "초";
+    if ($("answerTimerFill")) $("answerTimerFill").style.width = (left / ANSWER_SCREEN_SECONDS * 100) + "%";
+    if (left <= 0) {
+      stopAnswerTimer();
+      grade(false, true);
+    }
+  }
+  function runAnswerTimer() {
+    if (answerTimerId) clearInterval(answerTimerId);
+    answerEnd = Date.now() + answerLeftMs;
+    answerRunning = true;
+    answerTimerId = setInterval(() => {
+      answerLeftMs = Math.max(0, answerEnd - Date.now());
+      paintAnswerTimer();
+    }, 100);
+    paintAnswerTimer();
+  }
+  function startAnswerTimer() {
+    stopAnswerTimer();
+    answerLeftMs = ANSWER_SCREEN_SECONDS * 1000;
+    if (document.hidden) {
+      answerRunning = true;
+      if ($("answerTimerSec")) $("answerTimerSec").textContent = ANSWER_SCREEN_SECONDS + "초";
+      return;
+    }
+    runAnswerTimer();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!answerRunning || !$("answerTimerBox")) return;
+    if (document.hidden) {
+      if (answerTimerId) {
+        answerLeftMs = Math.max(0, answerEnd - Date.now());
+        clearInterval(answerTimerId);
+        answerTimerId = null;
+      }
+    } else if (!answerTimerId) {
+      runAnswerTimer();
+    }
+  });
+
+  function grade(ok, unanswered) {
+    stopAnswerTimer();
     const rec = Object.assign({}, recOf(current.unit, current.cardMode, current.word));
     if (timedOut) {
       // 시간 초과한 카드는 맞았어요를 눌러도 틀린 것으로 비중을 계산합니다.
@@ -452,6 +504,10 @@
       rec.wrong = (rec.wrong || 0) + 1;
       rec.weight = Math.min(2, Math.max(1, (rec.weight || 1) * 2));
       session.wrong += 1;
+      if (unanswered) {
+        rec.unanswered = (rec.unanswered || 0) + 1;
+        session.unanswered = (session.unanswered || 0) + 1;
+      }
     }
     S.saveWord(current.unit, current.cardMode, current.word, rec);
     session.done += 1;
@@ -460,13 +516,13 @@
 
   function startCards() {
     $("quiz").classList.remove("hidden");
-    session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+    session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
     $("reset").onclick = () => {
       const names = selected.map(u => u.label).join(", ");
       const modeNames = cardModes.map(m => MODES[m]).join(", ");
       if (confirm(names + "의 '" + modeNames + "' 기록을 지울까요?")) {
         selected.forEach(u => cardModes.forEach(m => S.reset({ type: "unitMode", unit: u.id, mode: m })));
-        session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
+        session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
         nextCard();
       }
     };

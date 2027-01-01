@@ -109,8 +109,114 @@ tr.had-wrong td { background: #fff6f6; }
 .check > span { white-space: nowrap; overflow: visible; }
 .check small { white-space: normal; }
 .check.review { grid-column: span 2; }
-.check.review small { white-space: nowrap; }
+.check.review small { white-space: normal; }
 @media (orientation: landscape) {
   .unit-group .checks { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
-  .check.review { grid-column: span 2; min-width: 280px; }
+  .check.review { grid-column: span 2; }
 }
+
+/* 아이폰과 아이패드 모두에서 보기 좋게 */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  padding-top: max(12px, env(safe-area-inset-top));
+  padding-right: max(12px, env(safe-area-inset-right));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: max(12px, env(safe-area-inset-left));
+}
+.wrap { max-width: 900px; }
+h1 { font-size: clamp(26px, 4.6vw, 34px); }
+h2 { font-size: clamp(20px, 3.4vw, 24px); }
+.sub, .stats, .selmsg { font-size: clamp(15px, 2.4vw, 18px); }
+.back { font-size: clamp(16px, 2.6vw, 20px); padding: 10px 14px; }
+.prompt, .passage, .example, .answer-word, .ko, .opt, .check, .feedback {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.prompt { font-size: clamp(22px, 4.2vw, 30px); }
+.example { font-size: clamp(17px, 3.2vw, 24px); }
+.passage { font-size: clamp(16px, 2.8vw, 20px); }
+.answer-word { font-size: clamp(28px, 6vw, 42px); }
+.ko { font-size: clamp(22px, 4.4vw, 32px); }
+.blanks {
+  font-size: clamp(22px, 5.4vw, 36px);
+  letter-spacing: clamp(1px, 0.8vw, 6px);
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.big { font-size: clamp(17px, 2.8vw, 24px); min-height: 52px; padding: 12px 14px; }
+.opt { font-size: clamp(17px, 3vw, 24px); min-height: 52px; padding: 12px 14px; }
+.start { font-size: clamp(22px, 4vw, 30px); min-height: 60px; }
+.check { font-size: clamp(17px, 2.8vw, 24px); }
+.mode-check { font-size: clamp(16px, 2.6vw, 22px); }
+.smallbtn { font-size: clamp(15px, 2.4vw, 18px); }
+.chip, .chip-toggle { font-size: clamp(15px, 2.4vw, 20px); }
+.timer-sec { font-size: clamp(16px, 3vw, 22px); min-width: 48px; }
+.wordstats { font-size: clamp(14px, 2.4vw, 18px); display: block; overflow-x: auto; }
+.sync-status {
+  right: max(10px, env(safe-area-inset-right));
+  bottom: max(10px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 480px) {
+  body { padding-left: max(8px, env(safe-area-inset-left)); padding-right: max(8px, env(safe-area-inset-right)); }
+  .card { padding: 14px; border-radius: 16px; margin: 10px 0; }
+  .check { padding: 10px 10px; gap: 8px; min-height: 52px; }
+  .check input { width: 24px; height: 24px; }
+  #modeChecks { grid-template-columns: 1fr; }
+  .unit-group .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .check.review { grid-column: 1 / -1; }
+  .check.review small { white-space: normal; }
+  .check > span { white-space: normal; }
+  .row { gap: 8px; }
+  .big { flex-basis: 140px; min-height: 48px; }
+  .blanks { letter-spacing: 0.5px; }
+  .order-row { flex-wrap: wrap; font-size: 16px; }
+  .pick-head { gap: 8px; }
+  .smallbtn { padding: 8px 10px; min-height: 44px; }
+}
+
+@media (min-width: 481px) and (max-width: 700px) {
+  #modeChecks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .unit-group .checks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 아이폰 가로: 높이가 낮아서 카드와 버튼을 두 칸으로 */
+@media (orientation: landscape) and (max-height: 500px) {
+  body {
+    padding-top: max(6px, env(safe-area-inset-top));
+    padding-bottom: max(8px, env(safe-area-inset-bottom));
+  }
+  h1 { font-size: 22px; margin: 2px 0 2px; }
+  .sub { margin-bottom: 6px; font-size: 14px; }
+  .back { margin: 2px 0 6px; padding: 6px 10px; font-size: 15px; min-height: 36px; }
+  .card { padding: 10px 12px; margin: 6px 0; border-radius: 14px; }
+  #quiz > .row, #book + .row, .footer-back { margin-top: 6px; }
+  .footer-back { margin-top: 6px; }
+  #card, #bookcard {
+    display: grid;
+    grid-auto-flow: row dense;
+    grid-template-columns: minmax(0, 1.45fr) minmax(150px, 0.7fr);
+    column-gap: 12px;
+    row-gap: 4px;
+    align-items: start;
+  }
+  #card > *, #bookcard > * { grid-column: 1; margin-top: 0; margin-bottom: 0; }
+  #card > .timer { grid-column: 1 / -1; margin-bottom: 4px; }
+  #card > .row { grid-column: 2; margin-top: 0; }
+  #card > .row .big { flex: 1 1 100%; }
+  #bookcard > .opts { grid-column: 2; margin-top: 0; }
+  #bookcard > .row { grid-column: 2; }
+  #card .prompt { margin: 4px 0; font-size: 20px; }
+  #card .example { font-size: 16px; padding: 8px; }
+  #card .blanks { margin: 4px 0; font-size: 24px; }
+  #card .answer-word { font-size: 28px; margin: 2px 0; }
+  #card .ko { font-size: 22px; }
+  .big { min-height: 44px; padding: 8px 10px; font-size: 16px; }
+  .opt { min-height: 40px; padding: 8px 10px; font-size: 15px; }
+  .opts { gap: 6px; }
+  .stats { font-size: 14px; }
+  #modeChecks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .unit-group .checks { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .check.review { grid-column: span 2; }
+}
+.answer-timer .timer-fill { background: #f0a202; }
