@@ -87,7 +87,7 @@
   }
 
   function emptyBlob() {
-    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, rounds: {}, selection: null, resets: [] };
+    return { version: 2, learner: learnerName(), updatedAt: now(), cards: {}, book: {}, lastCard: {}, rounds: {}, tests: [], selection: null, resets: [] };
   }
 
   function readBlob() {
@@ -100,6 +100,7 @@
           b.book = b.book || {};
           b.lastCard = b.lastCard || {};
           b.rounds = b.rounds || {};
+          b.tests = b.tests || [];
           b.resets = b.resets || [];
           if (!b.learner) b.learner = learnerName();
           return b;
@@ -231,6 +232,20 @@
     writeBlob(blob);
   }
 
+  // 테스트 결과. 최근 것만 남깁니다.
+  function addTest(result) {
+    reload();
+    blob.tests = blob.tests || [];
+    blob.tests.push(Object.assign({}, result, { updatedAt: now() }));
+    blob.tests.sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    if (blob.tests.length > 40) blob.tests = blob.tests.slice(-40);
+    writeBlob(blob);
+  }
+  function getTests() {
+    reload();
+    return JSON.parse(JSON.stringify(blob.tests || []));
+  }
+
   // ---------- 책 문제 ----------
   function getBook(unit) {
     reload();
@@ -344,7 +359,7 @@
   window.KEWStore = {
     isPersistent: () => storageOK,
     getCardUnit, getWord, saveWord, setUnitLast, getLastCard, setLastCard,
-    getRoundState, setRoundState, clearRoundStates, markSeen,
+    getRoundState, setRoundState, clearRoundStates, markSeen, addTest, getTests,
     getBook, recordAnswer, recordScore,
     getSelection, setSelection,
     reset, getBlob, setLearner, getSettings, setSettings
@@ -427,6 +442,9 @@
     Object.keys(remote.lastCard || {}).forEach(m => { out.lastCard[m] = newer(out.lastCard[m], remote.lastCard[m]); });
     out.rounds = out.rounds || {};
     Object.keys(remote.rounds || {}).forEach(k => { out.rounds[k] = newer(out.rounds[k], remote.rounds[k]); });
+    const tests = {};
+    (out.tests || []).concat(remote.tests || []).forEach(t => { if (t && t.id) tests[t.id] = tests[t.id] || t; });
+    out.tests = Object.keys(tests).map(k => tests[k]).sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(-40);
     out.selection = newer(out.selection, remote.selection);
     if (remote.settings) out.settings = newer(out.settings, remote.settings);
 
@@ -444,6 +462,7 @@
         if (cu) Object.keys(cu.words || {}).forEach(w => { if (before(cu.words[w].updatedAt)) delete cu.words[w]; });
       };
       if (rs.type === "all") {
+        out.tests = (out.tests || []).filter(t => !before(t.at));
         Object.keys(out.cards).forEach(u => CARD_MODES.forEach(m => clearCards(u, m)));
         Object.keys(out.book).forEach(u => clearBook(u));
       } else if (rs.type === "unit") {

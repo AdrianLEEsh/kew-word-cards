@@ -222,3 +222,30 @@ h2 { font-size: clamp(20px, 3.4vw, 24px); }
 .answer-timer .timer-fill { background: #f0a202; }
 
 .round-ind { font-size: 14px; color: #5b6b82; margin: 0 0 6px; font-weight: 600; }
+
+/* 테스트 결과 */
+.result-score { font-size: clamp(32px, 8vw, 56px); font-weight: 800; margin: 4px 0; }
+.result-score span { font-size: 0.55em; color: #3d5a80; }
+.result-counts { font-size: clamp(15px, 3.6vw, 20px); margin-bottom: 8px; }
+.missed-title { font-weight: 700; margin: 6px 0 4px; }
+.missed-list { list-style: none; padding: 0; margin: 0; max-height: 38vh; overflow: auto; }
+.missed-list li { padding: 6px 0; border-bottom: 1px solid #e6ebf2; font-size: clamp(15px, 3.4vw, 18px); }
+.missed-list b { margin-right: 6px; }
+.test-list { list-style: none; padding: 0; margin: 0; }
+.test-list li { padding: 8px 0; border-bottom: 1px solid #e6ebf2; }
+.test-missed { color: #5b6b82; font-size: 14px; }
+.result-timer .timer-fill { background: #3d7bd9; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .result-card { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); column-gap: 12px; }
+  #card.result-card > * { grid-column: 1; }
+  #card.result-card > .missed-title, #card.result-card > .missed-list, #card.result-card > .missed-empty { grid-column: 2; grid-row: 2; }
+  #card.result-card > .missed-list, #card.result-card > .missed-empty { grid-row: 3 / span 4; }
+  #card.result-card > .timer { grid-column: 1 / -1; }
+  .missed-list { max-height: 58vh; }
+  .result-score { font-size: 32px; }
+}
+
+#quiz.showing-result > .row, #quiz.showing-result ~ .footer-back { display: none; }
+@media (orientation: landscape) and (max-height: 500px) {
+  #card.result-card .missed-list { max-height: calc(100vh - 230px); }
+}

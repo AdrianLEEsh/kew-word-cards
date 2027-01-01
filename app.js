@@ -9,6 +9,8 @@
     speeds: { slow: 1.2, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
   };
   const ANSWER_SCREEN_SECONDS = 4; // 정답 화면을 보여 주는 시간. 속도 설정과 상관없이 4초
+  const TEST_LENGTH = 30; // 단어카드 테스트 한 번의 카드 수
+  const RESULT_SCREEN_SECONDS = 5; // 테스트 결과 화면을 보여 주는 시간
   // ===== 라운드 출제 설정 =====
   const WEAK_WEIGHT = 1.5;   // 이 비중 이상이면 약한 카드: 같은 라운드에 한 번 더
   const KNOWN_WEIGHT = 0.25; // 이 비중 이하이면 잘 아는 카드: 약 3라운드에 한 번
@@ -319,7 +321,7 @@
   }
 
   let current = null;
-  let session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
+  let session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
 
   function sessionKey() { return cardModes.join("+") || mode; }
   function cardKey(w) { return w.unit + ":" + w.word + ":" + w.cardMode; }
@@ -567,7 +569,8 @@
 
   function roundIndicator() {
     if (!roundState) return "";
-    return "<div class='round-ind'>라운드 " + roundState.n + " · " + (roundState.index + 1) + "/" + roundState.queue.length + "</div>";
+    const k = Math.min(TEST_LENGTH, session.done + 1);
+    return "<div class='round-ind'>테스트 " + k + "/" + TEST_LENGTH + " · 라운드 " + roundState.n + " · " + (roundState.index + 1) + "/" + roundState.queue.length + "</div>";
   }
 
   function renderQuestion() {
@@ -718,12 +721,132 @@
     }
     S.saveWord(current.unit, current.cardMode, current.word, rec);
     session.done += 1;
+    if (timedOut || !ok) {
+      session.missed.push({ unit: current.unit, label: current.label, word: current.word, ko: current.ko, mode: current.cardMode });
+    }
+    if (session.done >= TEST_LENGTH) {
+      finishTest();
+      return;
+    }
     advanceRound();
+  }
+
+  function advancePosition() {
+    roundState.index += 1;
+    if (roundState.index >= roundState.queue.length) {
+      const finished = roundState;
+      roundState = buildRound({ n: finished.n, queue: finished.queue });
+    }
+    saveRound();
+  }
+
+  function finishTest() {
+    stopAnswerTimer();
+    stopTimer();
+    advancePosition();
+    const correct = session.correct;
+    const timeout = session.timeout || 0;
+    const unanswered = session.unanswered || 0;
+    const wrongAll = session.wrong || 0;
+    const missedOnly = Math.max(0, wrongAll - unanswered);
+    const total = TEST_LENGTH;
+    const percent = Math.round(correct / total * 100);
+    const result = {
+      id: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8),
+      at: new Date().toISOString(),
+      units: selected.map(u => u.id),
+      unitLabels: selected.map(u => u.label),
+      modes: cardModes.slice(),
+      score: correct,
+      total: total,
+      percent: percent,
+      correct: correct,
+      wrong: missedOnly,
+      timeout: timeout,
+      unanswered: unanswered,
+      missed: session.missed.slice()
+    };
+    S.addTest(result);
+    renderResult(result);
+  }
+
+  let resultTimerId = null;
+  let resultLeftMs = 0;
+  let resultEnd = 0;
+  let resultRunning = false;
+
+  function stopResultTimer() {
+    if (resultTimerId) { clearInterval(resultTimerId); resultTimerId = null; }
+    resultRunning = false;
+  }
+  function paintResultTimer() {
+    const left = Math.max(0, (resultEnd - Date.now()) / 1000);
+    if ($("resultTimerSec")) $("resultTimerSec").textContent = Math.ceil(left) + "초";
+    if ($("resultTimerFill")) $("resultTimerFill").style.width = (left / RESULT_SCREEN_SECONDS * 100) + "%";
+    if (left <= 0) {
+      stopResultTimer();
+      location.href = "index.html";
+    }
+  }
+  function runResultTimer() {
+    if (resultTimerId) clearInterval(resultTimerId);
+    resultEnd = Date.now() + resultLeftMs;
+    resultRunning = true;
+    resultTimerId = setInterval(() => {
+      resultLeftMs = Math.max(0, resultEnd - Date.now());
+      paintResultTimer();
+    }, 100);
+    paintResultTimer();
+  }
+  function startResultTimer() {
+    stopResultTimer();
+    resultLeftMs = RESULT_SCREEN_SECONDS * 1000;
+    if (document.hidden) {
+      resultRunning = true;
+      if ($("resultTimerSec")) $("resultTimerSec").textContent = RESULT_SCREEN_SECONDS + "초";
+      return;
+    }
+    runResultTimer();
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (!resultRunning || !$("resultTimerBox")) return;
+    if (document.hidden) {
+      if (resultTimerId) {
+        resultLeftMs = Math.max(0, resultEnd - Date.now());
+        clearInterval(resultTimerId);
+        resultTimerId = null;
+      }
+    } else if (!resultTimerId) {
+      runResultTimer();
+    }
+  });
+
+  function renderResult(result) {
+    let html = "<div class='timer result-timer' id='resultTimerBox'><div class='timer-bar'><div class='timer-fill' id='resultTimerFill'></div></div><div class='timer-sec' id='resultTimerSec'></div></div>";
+    html += "<div class='section'>테스트 결과</div>";
+    html += "<div class='result-score'>" + result.score + "/" + result.total + " <span>" + result.percent + "%</span></div>";
+    html += "<div class='result-counts'>맞음 " + result.correct + " · 틀림 " + result.wrong + " · 시간 초과 " + result.timeout + " · 미응답 " + result.unanswered + "</div>";
+    html += "<div class='missed-title'>틀린 단어</div>";
+    if (!result.missed.length) html += "<p class='missed-empty'>틀린 단어가 없어요.</p>";
+    else {
+      html += "<ul class='missed-list'>";
+      result.missed.forEach(m => {
+        html += "<li>" + (mixed ? "<span class='unit-tag'>" + esc(m.label) + "</span> " : "") + "<b>" + esc(m.word) + "</b> <span>" + esc(m.ko) + "</span></li>";
+      });
+      html += "</ul>";
+    }
+    $("card").innerHTML = html;
+    $("card").classList.add("result-card");
+    const stats = $("stats");
+    if (stats) stats.innerHTML = "";
+    const quiz = $("quiz");
+    if (quiz) quiz.classList.add("showing-result");
+    startResultTimer();
   }
 
   function startCards() {
     $("quiz").classList.remove("hidden");
-    session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
+    session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
     $("reset").onclick = () => {
       const names = selected.map(u => u.label).join(", ");
       const modeNames = cardModes.map(m => MODES[m]).join(", ");
@@ -731,7 +854,7 @@
         selected.forEach(u => cardModes.forEach(m => S.reset({ type: "unitMode", unit: u.id, mode: m })));
         S.clearRoundStates();
         roundState = null;
-        session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0 };
+        session = { done: 0, correct: 0, wrong: 0, timeout: 0, unanswered: 0, missed: [] };
         nextCard();
       }
     };
@@ -882,6 +1005,22 @@
       const blob = S.getBlob();
       let html = "<p class='sub'>이름: " + esc(blob.learner || "세연") + (blob.updatedAt ? " · 마지막 기록 " + esc(fmtTime(blob.updatedAt)) : "") + "</p>";
       html += "<div class='row'><button class='big ghost' id='sortBtn'>정렬: " + (sortWrong ? "많이 틀린 순" : "책 순서") + "</button><button class='big bad' id='resetAll'>전체 기록 초기화</button></div>";
+      const tests = (blob.tests || []).slice().sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 20);
+      html += "<section class='card' id='recentTests'><h2>최근 테스트</h2>";
+      if (!tests.length) html += "<p class='sub'>아직 끝난 테스트가 없어요.</p>";
+      else {
+        html += "<ul class='test-list'>";
+        tests.forEach(t => {
+          const units = (t.unitLabels || t.units || []).join(", ");
+          const modes = (t.modes || []).map(m => MODES[m] || m).join(", ");
+          const missed = (t.missed || []).map(m => m.word + " " + m.ko).join(", ");
+          html += "<li><div><b>" + esc(fmtTime(t.at)) + "</b> · " + esc(units) + " · " + esc(modes) + "</div>";
+          html += "<div>" + t.score + "/" + t.total + " (" + t.percent + "%) · 맞음 " + t.correct + " · 틀림 " + t.wrong + " · 시간 초과 " + t.timeout + " · 미응답 " + t.unanswered + "</div>";
+          html += "<div class='test-missed'>틀린 단어: " + (missed ? esc(missed) : "없음") + "</div></li>";
+        });
+        html += "</ul>";
+      }
+      html += "</section>";
 
       ALL.forEach(u => {
         html += "<section class='card rec-unit' data-unit='" + esc(u.id) + "'>";
