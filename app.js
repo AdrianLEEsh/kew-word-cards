@@ -6,7 +6,7 @@
   const TIMER = {
     write: { base: 4, perLetter: 0.8, perReadWord: 0.4, min: 6 },   // 한글뜻→영어단어, 영어 뜻→영어단어
     speak: { base: 3, perSyllable: 0.3, min: 4, max: 10 },          // 영어단어→한글뜻
-    speeds: { slow: 1.5, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
+    speeds: { slow: 1.2, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
   };
   // ======================================================
 
@@ -125,7 +125,7 @@
       book: "책 연습 문제를 골라서 풀어요"
     };
     modeBox.innerHTML = Object.keys(MODES).map(m =>
-      "<label class='check mode-check'><input type='radio' name='mode' value='" + m + "'><span>" + esc(MODES[m]) + "<small>" + modeInfo[m] + "</small></span></label>"
+      "<label class='check mode-check'><input type='checkbox' name='mode' value='" + m + "'><span>" + esc(MODES[m]) + "<small>" + modeInfo[m] + "</small></span></label>"
     ).join("");
 
     const sc = $("shortcuts");
@@ -135,26 +135,32 @@
 
     const unitInputs = () => Array.from(document.querySelectorAll("input[name=unit]"));
     const modeInputs = () => Array.from(document.querySelectorAll("input[name=mode]"));
-    const currentMode = () => { const m = modeInputs().find(i => i.checked); return m ? m.value : null; };
+    const CARD_MODE_IDS = ["ko2en", "en2en", "en2ko"];
+    const currentModes = () => modeInputs().filter(i => i.checked).map(i => i.value);
+    const currentMode = () => { const ms = currentModes(); return ms.length ? ms.join(",") : null; };
 
     function saveSel() {
       const sel = {
         units: unitInputs().filter(i => i.checked).map(i => i.value),
         mode: currentMode(),
+        modes: currentModes(),
         order: ($("orderSel") && $("orderSel").value) || "order"
       };
       S.setSelection(sel);
     }
 
     function refresh() {
+      const modes = currentModes();
       const mode = currentMode();
-      const book = mode === "book";
+      const book = modes.indexOf("book") >= 0;
       reviews.forEach(u => {
         const inp = document.querySelector("input[name=unit][value='" + u.id + "']");
         const lab = inp.closest("label");
         inp.disabled = !book;
         if (!book) inp.checked = false;
         lab.classList.toggle("disabled", !book);
+        const sm = lab.querySelector("small");
+        if (sm) sm.textContent = !book ? "책 문제에서만 선택돼요" : ((u.note || "") + " · 책 문제");
       });
       const selectable = unitInputs().filter(i => !i.disabled);
       const allOn = selectable.length > 0 && selectable.every(i => i.checked);
@@ -170,10 +176,10 @@
       const wordUnits = chosen.filter(id => byId(id) && byId(id).kind === "unit");
       let msg = "";
       if (!chosen.length) msg = "단원을 하나 이상 골라 주세요.";
-      else if (!mode) msg = "공부 방법을 골라 주세요.";
+      else if (!modes.length) msg = "공부 방법을 하나 이상 골라 주세요.";
       else if (mode !== "book" && !wordUnits.length) msg = "이 방법은 단어가 있는 단원을 골라야 해요.";
       $("startBtn").disabled = !!msg;
-      $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + MODES[mode]);
+      $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + modes.map(m => MODES[m]).join(", "));
       saveSel();
     }
 
@@ -181,7 +187,8 @@
       if (!sel) return;
       const set = new Set((sel.units || []).map(String));
       unitInputs().forEach(i => { i.checked = set.has(i.value); });
-      if (sel.mode && MODES[sel.mode]) modeInputs().forEach(i => { i.checked = i.value === sel.mode; });
+      const savedModes = Array.isArray(sel.modes) ? sel.modes : String(sel.mode || "").split(",");
+      if (savedModes.some(m => MODES[m])) modeInputs().forEach(i => { i.checked = savedModes.indexOf(i.value) >= 0; });
       if (sel.order && $("orderSel")) $("orderSel").value = sel.order === "shuffle" ? "shuffle" : "order";
     }
 
@@ -194,11 +201,21 @@
       const ids = q.get("units").split(",").map(s => s.trim()).filter(Boolean);
       const set = new Set(ids);
       unitInputs().forEach(i => { i.checked = set.has(i.value); });
-      if (q.get("mode") && MODES[q.get("mode")]) modeInputs().forEach(i => { i.checked = i.value === q.get("mode"); });
+      if (q.get("mode")) {
+        const qm = q.get("mode").split(",").map(x => x.trim()).filter(x => MODES[x]);
+        if (qm.length) modeInputs().forEach(i => { i.checked = qm.indexOf(i.value) >= 0; });
+      }
       else if (ids.length && ids.every(id => byId(id) && byId(id).kind !== "unit")) modeInputs().forEach(i => { i.checked = i.value === "book"; });
     }
 
-    unitInputs().concat(modeInputs()).forEach(i => { i.addEventListener("change", refresh); });
+    unitInputs().forEach(i => { i.addEventListener("change", refresh); });
+    modeInputs().forEach(i => {
+      i.addEventListener("change", () => {
+        if (i.checked && i.value === "book") modeInputs().forEach(o => { if (o.value !== "book") o.checked = false; });
+        if (i.checked && i.value !== "book") modeInputs().forEach(o => { if (o.value === "book") o.checked = false; });
+        refresh();
+      });
+    });
     if ($("orderSel")) $("orderSel").addEventListener("change", refresh);
     Array.from(document.querySelectorAll(".group-toggle")).forEach(btn => {
       btn.onclick = () => {
@@ -217,24 +234,21 @@
     };
     $("startBtn").onclick = () => {
       const chosen = unitInputs().filter(i => i.checked).map(i => i.value);
+      const modes = currentModes();
       const mode = currentMode();
-      if (!chosen.length || !mode) return;
+      if (!chosen.length || !modes.length) return;
       saveSel();
-      let url = "study.html?units=" + chosen.map(encodeURIComponent).join(",") + "&mode=" + mode;
-      if (mode === "book" && $("orderSel") && $("orderSel").value === "shuffle") url += "&order=shuffle";
+      let url = "study.html?units=" + chosen.map(encodeURIComponent).join(",") + "&mode=" + modes.map(encodeURIComponent).join(",");
+      if (modes.indexOf("book") >= 0 && $("orderSel") && $("orderSel").value === "shuffle") url += "&order=shuffle";
       location.href = url;
     };
     const tset = S.getSettings();
     const tbox = $("timerSettings");
     if (tbox) {
-      tbox.innerHTML = "<div class='order-row'><span>타이머</span>" +
-        "<label class='chip-toggle'><input type='radio' name='timerOn' value='on'" + (tset.timerOn ? " checked" : "") + "> 켜기</label>" +
-        "<label class='chip-toggle'><input type='radio' name='timerOn' value='off'" + (tset.timerOn ? "" : " checked") + "> 끄기</label></div>" +
-        "<div class='order-row'><span>속도</span>" +
-        [["slow", "느리게 ×1.5"], ["normal", "보통 ×1"], ["fast", "빠르게 ×0.75"]].map(x =>
+      tbox.innerHTML = "<div class='order-row'><span>속도</span>" +
+        [["slow", "느리게 ×1.2"], ["normal", "보통 ×1"], ["fast", "빠르게 ×0.75"]].map(x =>
           "<label class='chip-toggle'><input type='radio' name='timerSpeed' value='" + x[0] + "'" + (tset.speed === x[0] ? " checked" : "") + "> " + x[1] + "</label>").join("") +
-        "</div><p class='sub' style='font-size:16px'>단어카드에서만 시간이 줄어요. 책 문제에는 타이머가 없어요.</p>";
-      tbox.querySelectorAll("input[name=timerOn]").forEach(i => i.addEventListener("change", () => S.setSettings({ timerOn: i.value === "on" })));
+        "</div><p class='sub' style='font-size:16px'>단어카드에서는 타이머가 항상 켜져 있어요. 책 문제에는 타이머가 없어요.</p>";
       tbox.querySelectorAll("input[name=timerSpeed]").forEach(i => i.addEventListener("change", () => S.setSettings({ speed: i.value })));
     }
 
@@ -243,13 +257,18 @@
 
   let selected = [];
   let mode = null;
+  let cardModes = [];
   let WORDS = [];
   let mixed = false;
 
   function initStudy() {
     const q = new URLSearchParams(location.search);
     const ids = (q.get("units") || "").split(",").map(s => s.trim()).filter(Boolean);
-    mode = q.get("mode");
+    const requested = (q.get("mode") || "").split(",").map(x => x.trim()).filter(Boolean);
+    mode = requested.indexOf("book") >= 0 ? "book" : (requested.filter(x => x === "ko2en" || x === "en2en" || x === "en2ko")[0] || null);
+    cardModes = [];
+    ["ko2en", "en2en", "en2ko"].forEach(m => { if (requested.indexOf(m) >= 0 && cardModes.indexOf(m) < 0) cardModes.push(m); });
+    if (mode !== "book" && cardModes.length) mode = cardModes[0];
     selected = [];
     ids.forEach(id => { const u = byId(id); if (u && !selected.includes(u)) selected.push(u); });
     selected.sort((a, b) => ALL.indexOf(a) - ALL.indexOf(b));
@@ -258,21 +277,24 @@
       location.replace("index.html?units=" + selected.map(u => encodeURIComponent(u.id)).join(","));
       return;
     }
-    if (!MODES[mode] || !selected.length || (mode !== "book" && !selected.some(u => u.kind === "unit"))) {
+    if (!mode || !MODES[mode] || !selected.length || (mode !== "book" && !selected.some(u => u.kind === "unit"))) {
       $("badSel").classList.remove("hidden");
       return;
     }
     if (mode !== "book") selected = selected.filter(u => u.kind === "unit");
     mixed = selected.length > 1;
     $("studyTitle").textContent = selected.map(u => u.label).join(" + ");
-    $("studySub").textContent = MODES[mode];
-    document.title = selected.map(u => u.label).join(", ") + " · " + MODES[mode] + " · KEW 단어카드";
+    const modeLabel = mode === "book" ? MODES.book : cardModes.map(m => MODES[m]).join(", ");
+    $("studySub").textContent = modeLabel;
+    document.title = selected.map(u => u.label).join(", ") + " · " + modeLabel + " · KEW 단어카드";
 
     if (mode === "book") {
       startBook(q.get("order") === "shuffle" ? "shuffle" : "order");
     } else {
       WORDS = [];
-      selected.forEach(u => (u.words || []).forEach(w => WORDS.push(Object.assign({ unit: u.id, label: u.label }, w))));
+      selected.forEach(u => (u.words || []).forEach(w => {
+        cardModes.forEach(cm => WORDS.push(Object.assign({ unit: u.id, label: u.label, cardMode: cm }, w)));
+      }));
       startCards();
     }
   }
@@ -284,25 +306,27 @@
   let current = null;
   let session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
 
+  function sessionKey() { return cardModes.join("+") || mode; }
+  function cardKey(w) { return w.unit + ":" + w.word + ":" + w.cardMode; }
   function getLast() {
-    const v = S.getLastCard(mode);
+    const v = S.getLastCard(sessionKey());
     if (v) return v;
-    if (selected.length === 1) {
-      const st = loadUnit(selected[0].id, mode);
-      if (st.last) return selected[0].id + ":" + st.last;
+    if (selected.length === 1 && cardModes.length === 1) {
+      const st = loadUnit(selected[0].id, cardModes[0]);
+      if (st.last) return selected[0].id + ":" + st.last + ":" + cardModes[0];
     }
     return null;
   }
   function setLast(card) {
-    const v = card.unit + ":" + card.word;
-    S.setLastCard(mode, v);
-    S.setUnitLast(card.unit, mode, card.word);
+    const v = cardKey(card);
+    S.setLastCard(sessionKey(), v);
+    S.setUnitLast(card.unit, card.cardMode, card.word);
   }
 
   function pick() {
     const last = getLast();
-    const pool = WORDS.filter(w => WORDS.length === 1 || (w.unit + ":" + w.word) !== last);
-    const weights = pool.map(w => { const r = recOf(w.unit, mode, w.word); return r.weight || 1; });
+    const pool = WORDS.filter(w => WORDS.length === 1 || cardKey(w) !== last);
+    const weights = pool.map(w => { const r = recOf(w.unit, w.cardMode, w.word); return r.weight || 1; });
     let total = 0;
     weights.forEach(x => { total += x; });
     let r = Math.random() * total;
@@ -315,10 +339,11 @@
 
   function renderStats() {
     let html = "<div class='stats'>이번 연습: " + session.done + "장 · 맞았어요 " + session.correct + " · 틀렸어요 " + session.wrong + " · 시간 초과 " + (session.timeout || 0) + "</div>";
-    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th></tr>";
+    const multiMode = cardModes.length > 1;
+    html += "<details><summary>단어별 기록</summary><table class='wordstats'><tr>" + (mixed ? "<th>단원</th>" : "") + (multiMode ? "<th>방법</th>" : "") + "<th>단어</th><th>맞음</th><th>틀림</th><th>시간 초과</th></tr>";
     WORDS.forEach(w => {
-      const r = recOf(w.unit, mode, w.word);
-      html += "<tr>" + (mixed ? "<td>" + esc(w.label) + "</td>" : "") + "<td>" + esc(w.word) + "</td><td>" + (r.correct || 0) + "</td><td>" + (r.wrong || 0) + "</td><td>" + (r.timeout || 0) + "</td></tr>";
+      const r = recOf(w.unit, w.cardMode, w.word);
+      html += "<tr>" + (mixed ? "<td>" + esc(w.label) + "</td>" : "") + (multiMode ? "<td>" + esc(MODES[w.cardMode]) + "</td>" : "") + "<td>" + esc(w.word) + "</td><td>" + (r.correct || 0) + "</td><td>" + (r.wrong || 0) + "</td><td>" + (r.timeout || 0) + "</td></tr>";
     });
     html += "</table></details>";
     $("stats").innerHTML = html;
@@ -333,14 +358,15 @@
 
   function renderQuestion() {
     const w = current;
-    let html = "<div class='section'>" + unitTag(w.label) + esc(MODES[mode]) + "</div>";
-    if (mode === "ko2en") {
+    const cm = w.cardMode;
+    let html = "<div class='section'>" + unitTag(w.label) + esc(MODES[cm]) + "</div>";
+    if (cm === "ko2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
       html += "<div class='blanks' id='blanks'>" + esc(underline(w.word)) + "</div>";
       html += "<div class='hint' id='hint'></div>";
       html += "<div class='row'><button class='big ghost' id='hintBtn'>첫 글자 힌트</button></div>";
-    } else if (mode === "en2en") {
+    } else if (cm === "en2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.en) + "</div>";
       html += "<div class='example'>" + esc(blankExample(w.example, w.word)) + "</div>";
@@ -353,9 +379,7 @@
       html += "<div class='row'><button class='big ghost' id='speakQ'>🔊 듣기</button></div>";
     }
     html += "<div class='row'><button class='big primary' id='reveal'>정답 확인</button></div>";
-    if (S.getSettings().timerOn) {
-      html = "<div class='timer' id='timerBox'><div class='timer-bar'><div class='timer-fill' id='timerFill'></div></div><div class='timer-sec' id='timerSec'></div></div>" + html;
-    }
+    html = "<div class='timer' id='timerBox'><div class='timer-bar'><div class='timer-fill' id='timerFill'></div></div><div class='timer-sec' id='timerSec'></div></div>" + html;
     $("card").innerHTML = html;
     const hb = $("hintBtn");
     if (hb) hb.onclick = () => { $("hint").textContent = "첫 글자: " + w.word.charAt(0); };
@@ -373,8 +397,8 @@
   function startTimer() {
     stopTimer();
     timedOut = false;
-    if (!S.getSettings().timerOn || !$("timerBox")) return;
-    const total = timerSeconds(mode, current);
+    if (!$("timerBox")) return;
+    const total = timerSeconds(current.cardMode, current);
     const end = Date.now() + total * 1000;
     const tick = () => {
       const left = Math.max(0, (end - Date.now()) / 1000);
@@ -413,7 +437,7 @@
   }
 
   function grade(ok) {
-    const rec = Object.assign({}, recOf(current.unit, mode, current.word));
+    const rec = Object.assign({}, recOf(current.unit, current.cardMode, current.word));
     if (timedOut) {
       // 시간 초과한 카드는 맞았어요를 눌러도 틀린 것으로 비중을 계산합니다.
       rec.timeout = (rec.timeout || 0) + 1;
@@ -429,7 +453,7 @@
       rec.weight = Math.min(2, Math.max(1, (rec.weight || 1) * 2));
       session.wrong += 1;
     }
-    S.saveWord(current.unit, mode, current.word, rec);
+    S.saveWord(current.unit, current.cardMode, current.word, rec);
     session.done += 1;
     nextCard();
   }
@@ -439,8 +463,9 @@
     session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
     $("reset").onclick = () => {
       const names = selected.map(u => u.label).join(", ");
-      if (confirm(names + "의 '" + MODES[mode] + "' 기록을 지울까요?")) {
-        selected.forEach(u => S.reset({ type: "unitMode", unit: u.id, mode: mode }));
+      const modeNames = cardModes.map(m => MODES[m]).join(", ");
+      if (confirm(names + "의 '" + modeNames + "' 기록을 지울까요?")) {
+        selected.forEach(u => cardModes.forEach(m => S.reset({ type: "unitMode", unit: u.id, mode: m })));
         session = { done: 0, correct: 0, wrong: 0, timeout: 0 };
         nextCard();
       }

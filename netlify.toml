@@ -1,0 +1,8 @@
+# Netlify 설정. GitHub 저장소 루트를 그대로 올립니다.
+[build]
+  publish = "."
+  command = "npm install"
+
+[functions]
+  directory = "netlify-functions"
+  node_bundler = "esbuild"

@@ -2,6 +2,9 @@
 // 모든 기록 읽기/쓰기는 이 파일을 거칩니다.
 // 기록은 먼저 이 기기 안의 브라우저 저장소(localStorage)에 저장합니다(오프라인에서도 동작).
 // 외부 주소로는 아무것도 요청하지 않습니다.
+// Netlify(*.netlify.app)나 netlify dev(localhost)에서는 그다음 같은 사이트의 /api/records 와 자동으로 맞춥니다.
+// GitHub Pages(*.github.io)에서는 이 기기 안에만 저장하고, /api 요청이나 가족 코드 묻기를 하지 않습니다.
+// 다른 외부 주소로는 요청하지 않습니다.
 // 저장소를 쓸 수 없으면 메모리에만 저장하고, 화면에 안내를 보여 줍니다.
 (function () {
   const DEFAULT_LEARNER = "세연";
@@ -109,6 +112,7 @@
     if (touch !== false) b.updatedAt = now();
     b.learner = b.learner || learnerName();
     try { store.setItem(BLOB_KEY, JSON.stringify(b)); } catch (e) {}
+    schedulePush();
   }
 
   // 예전 버전(단원+모드별 키 "kew-cards-unit21-ko2en")의 기록을 새 형식으로 옮깁니다.
@@ -281,6 +285,7 @@
         store.removeItem("kew-cards-unit" + scope.unit + "-" + scope.mode);
       }
     } catch (e) {}
+    syncNow(); // 초기화한 내용을 서버에도 바로 반영
   }
 
   function getBlob() { reload(); return JSON.parse(JSON.stringify(blob)); }
@@ -294,7 +299,7 @@
   function getSettings() {
     reload();
     const s = blob.settings || {};
-    return { timerOn: s.timerOn !== false, speed: ["slow", "normal", "fast"].indexOf(s.speed) >= 0 ? s.speed : "normal" };
+    return { timerOn: true, speed: ["slow", "normal", "fast"].indexOf(s.speed) >= 0 ? s.speed : "normal" };
   }
   function setSettings(patch) {
     reload();
@@ -312,5 +317,181 @@
 
 
   if (!storageOK) showNotice();
+
+  // ---------- 동기화 켜기 조건 ----------
+  // *.netlify.app 에서만 자동으로 켭니다. localhost / 127.0.0.1 은 netlify dev 로 볼 때만 켭니다.
+  // *.github.io 에서는 항상 꺼져 있어서 이 기기 안에만 저장합니다.
+  function syncHostEnabled() {
+    const h = String(location.hostname || "").toLowerCase();
+    if (h.endsWith(".github.io")) return false;
+    if (h.endsWith(".netlify.app")) return true;
+    if (h === "localhost" || h === "127.0.0.1" || h === "[::1]") return true;
+    return false;
+  }
+  const SYNC_ON = syncHostEnabled();
+  window.__kewSyncOn = SYNC_ON;
+
+  const API = "/api/records";
+
+  // ---------- 합치기: 항목마다 더 최근에 고친 쪽을 남김 ----------
+  function newer(a, b) {
+    if (!a) return b;
+    if (!b) return a;
+    return String(b.updatedAt || "") > String(a.updatedAt || "") ? b : a;
+  }
+  function merge(local, remote) {
+    if (!remote) return local;
+    if (!local) return remote;
+    const out = JSON.parse(JSON.stringify(local));
+    out.cards = out.cards || {}; out.book = out.book || {}; out.lastCard = out.lastCard || {};
+    const seen = {};
+    out.resets = (local.resets || []).concat(remote.resets || []).filter(r => {
+      const k = JSON.stringify(r);
+      if (seen[k]) return false;
+      seen[k] = true;
+      return true;
+    }).sort((a, b) => String(a.at).localeCompare(String(b.at)));
+
+    const rc = remote.cards || {};
+    Object.keys(rc).forEach(unit => {
+      out.cards[unit] = out.cards[unit] || {};
+      Object.keys(rc[unit]).forEach(mode => {
+        const r = rc[unit][mode];
+        const l = out.cards[unit][mode];
+        if (!l) { out.cards[unit][mode] = r; return; }
+        const words = Object.assign({}, l.words);
+        Object.keys(r.words || {}).forEach(w => { words[w] = newer(words[w], r.words[w]); });
+        const rNewer = String(r.updatedAt || "") > String(l.updatedAt || "");
+        out.cards[unit][mode] = { words: words, last: rNewer ? r.last : l.last, updatedAt: rNewer ? r.updatedAt : l.updatedAt };
+      });
+    });
+    const rb = remote.book || {};
+    Object.keys(rb).forEach(unit => {
+      const r = rb[unit], l = out.book[unit];
+      if (!l) { out.book[unit] = r; return; }
+      const qs = Object.assign({}, l.questions);
+      Object.keys(r.questions || {}).forEach(q => { qs[q] = newer(qs[q], r.questions[q]); });
+      const m = Object.assign({}, l, { questions: qs });
+      if (r.best && (!l.best || r.best.score / r.best.total > l.best.score / l.best.total)) m.best = r.best;
+      if (r.last && (!l.last || String(r.last.at) > String(l.last.at))) m.last = r.last;
+      m.attempts = Math.max(l.attempts || 0, r.attempts || 0);
+      m.updatedAt = String(r.updatedAt || "") > String(l.updatedAt || "") ? r.updatedAt : l.updatedAt;
+      out.book[unit] = m;
+    });
+    Object.keys(remote.lastCard || {}).forEach(m => { out.lastCard[m] = newer(out.lastCard[m], remote.lastCard[m]); });
+    out.selection = newer(out.selection, remote.selection);
+    if (remote.settings) out.settings = newer(out.settings, remote.settings);
+
+    out.resets.forEach(rs => {
+      const before = (t) => !t || String(t) <= String(rs.at);
+      const clearBook = (u) => {
+        const b = out.book[u];
+        if (!b) return;
+        const qs = b.questions || {};
+        Object.keys(qs).forEach(q => { if (before(qs[q].updatedAt)) delete qs[q]; });
+        if (b.last && before(b.last.at)) { b.last = null; b.best = null; b.attempts = 0; }
+      };
+      const clearCards = (u, m) => {
+        const cu = out.cards[u] && out.cards[u][m];
+        if (cu) Object.keys(cu.words || {}).forEach(w => { if (before(cu.words[w].updatedAt)) delete cu.words[w]; });
+      };
+      if (rs.type === "all") {
+        Object.keys(out.cards).forEach(u => CARD_MODES.forEach(m => clearCards(u, m)));
+        Object.keys(out.book).forEach(u => clearBook(u));
+      } else if (rs.type === "unit") {
+        CARD_MODES.forEach(m => clearCards(rs.unit, m));
+        clearBook(rs.unit);
+      } else if (rs.type === "unitMode") {
+        if (rs.mode === "book") clearBook(rs.unit); else clearCards(rs.unit, rs.mode);
+      }
+    });
+    out.learner = local.learner || remote.learner || DEFAULT_LEARNER;
+    out.updatedAt = String(remote.updatedAt || "") > String(local.updatedAt || "") ? remote.updatedAt : local.updatedAt;
+    return out;
+  }
+
+  // ---------- 동기화 상태 표시 ----------
+  let status = "offline";
+  const STATUS_TEXT = { synced: "동기화됨", offline: "오프라인", syncing: "동기화 중…", };
+  function setStatus(s) {
+    status = s;
+    const el = document.getElementById("kewSyncStatus");
+    if (el) { el.textContent = STATUS_TEXT[s] || s; el.setAttribute("data-status", s); }
+  }
+  function addStatusBadge() {
+    if (!SYNC_ON || document.getElementById("kewSyncStatus")) return;
+    const el = document.createElement("div");
+    el.id = "kewSyncStatus";
+    el.className = "sync-status";
+    el.setAttribute("role", "status");
+    document.body.appendChild(el);
+    setStatus(status);
+  }
+
+  // ---------- 서버와 맞추기 ----------
+  let pushTimer = null;
+  let syncing = false;
+  let again = false;
+  function schedulePush() {
+    if (!window.__kewSyncOn) return;
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(() => { syncNow(); }, 1200);
+  }
+  function headers() {
+    return { "Content-Type": "application/json" };
+  }
+  async function syncNow() {
+    if (!SYNC_ON) return false;
+    if (!window.fetch) { setStatus("offline"); return false; }
+    if (typeof navigator !== "undefined" && navigator.onLine === false) { setStatus("offline"); return false; }
+    if (syncing) { again = true; return false; }
+    syncing = true;
+    setStatus("syncing");
+    try {
+      reload();
+      const learner = blob.learner || DEFAULT_LEARNER;
+      const g = await fetch(API + "?learner=" + encodeURIComponent(learner), { headers: headers(), cache: "no-store" });
+      if (!g.ok) { setStatus("offline"); return false; }
+      const got = await g.json();
+      if (got && got.blob) {
+        reload();
+        blob = merge(blob, got.blob);
+        try { store.setItem(BLOB_KEY, JSON.stringify(blob)); } catch (e) {}
+      }
+      reload();
+      const p = await fetch(API, { method: "PUT", headers: headers(), body: JSON.stringify({ learner: learner, blob: blob }) });
+      if (!p.ok) { setStatus("offline"); return false; }
+      const saved = await p.json();
+      if (saved && saved.blob) {
+        reload();
+        blob = merge(blob, saved.blob);
+        try { store.setItem(BLOB_KEY, JSON.stringify(blob)); } catch (e) {}
+      }
+      setStatus("synced");
+      document.dispatchEvent(new Event("kew-records-synced"));
+      return true;
+    } catch (e) {
+      setStatus("offline");
+      return false;
+    } finally {
+      syncing = false;
+      if (again) { again = false; schedulePush(); }
+    }
+  }
+
+  window.KEWStore.syncEnabled = () => SYNC_ON;
+  window.KEWStore.syncNow = syncNow;
+  window.KEWStore.getStatus = () => status;
+  window.KEWStore.merge = merge;
+
+  if (SYNC_ON) {
+    document.addEventListener("DOMContentLoaded", () => {
+      addStatusBadge();
+      syncNow();
+    });
+    document.addEventListener("visibilitychange", () => { syncNow(); });
+    window.addEventListener("online", () => { syncNow(); });
+    window.addEventListener("offline", () => { setStatus("offline"); });
+  }
 })();
 

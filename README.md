@@ -46,3 +46,20 @@ GitHub Pages에 올리는 정적 사이트입니다. 기록은 이 기기 브라
 ## 기록
 
 기록은 학습자 한 명의 JSON 하나로 저장되며, 단원 + 단어(책 문제는 단원 + 문제 번호)로 구분합니다. 그래서 단원을 추가해도 기존 기록은 그대로 남습니다.
+
+## Netlify 동기화
+
+같은 저장소를 GitHub Pages와 Netlify가 함께 씁니다.
+
+- `*.netlify.app` 과 localhost(netlify dev)에서는 `/api/records` 로 기록을 맞춥니다. 처음 열 때 가족 코드를 한 번 묻고, 기록 확인/초기화 화면에서 바꿀 수 있습니다.
+- `*.github.io` 에서는 이 기기 안에만 저장합니다. 가족 코드를 묻지 않고 `/api` 요청도 하지 않습니다.
+
+추가 파일:
+
+| 파일 | 설명 |
+|---|---|
+| netlify.toml | 배포 설정. 공개 폴더는 저장소 루트, 함수 폴더는 `netlify-functions` |
+| package.json, package-lock.json | 함수가 쓰는 `@netlify/blobs` |
+| netlify-functions/records.mjs | `/api/records`. Netlify Blobs 저장소 `kew-records`, 키는 학습자 이름 |
+
+Netlify 환경 변수 `FAMILY_CODE` 에 가족 코드를 넣습니다. 코드는 파일에 적지 않습니다.

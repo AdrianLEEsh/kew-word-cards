@@ -1,0 +1,8 @@
+{
+  "name": "kew-word-cards",
+  "private": true,
+  "description": "KEW 단어카드. Netlify Functions에서 @netlify/blobs 를 씁니다.",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15"
+  }
+}
