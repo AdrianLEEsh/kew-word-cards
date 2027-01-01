@@ -11,8 +11,8 @@ GitHub Pages에 올리는 정적 사이트입니다. 기록은 이 기기 브라
 | records.html | 기록 확인/초기화 |
 | unit21.html ~ unit25.html, review5.html | 예전 주소. 시작 화면으로 넘어가며 해당 단원을 미리 골라 줍니다 |
 | units.js | 단원 목록(manifest). 여기 적힌 데이터 파일을 순서대로 불러옵니다 |
-| data-unit21.js ~ data-unit25.js | 단원별 단어와 책 문제 |
-| data-review5.js | Review 5 책 문제 |
+| data-unit01.js ~ data-unit25.js | 단원별 단어와 책 문제. 1~9단원은 파일 이름에 0을 붙입니다(data-unit01.js) |
+| data-review1.js ~ data-review5.js | Review 1~5 책 문제. 각 복습은 해당 다섯 단원 뒤에 나옵니다 |
 | app.js | 화면 동작 |
 | store.js | 기록 저장 (모든 기록 읽기/쓰기가 여기를 거칩니다) |
 | style.css | 모양 |
@@ -41,7 +41,7 @@ GitHub Pages에 올리는 정적 사이트입니다. 기록은 이 기기 브라
 
 2. `units.js`의 `window.KEW_MANIFEST` 목록에 `"data-unit37.js",` 를 한 줄 추가합니다. 목록 순서가 화면 순서입니다.
 
-이게 전부입니다. 시작 화면은 목록을 보고 단원을 자동으로 보여 주고, 10개 단위(21-30, 31-40 ...)로 묶습니다. 묶음마다 "이 묶음 전체 선택" 버튼이 있습니다.
+이게 전부입니다. 시작 화면은 목록을 보고 단원을 자동으로 보여 주고, 10개 단위(1-10, 11-20, 21-30 ...)로 묶습니다. 묶음마다 "이 묶음 전체 선택" 버튼이 있습니다.
 
 ## 기록
 

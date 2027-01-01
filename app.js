@@ -59,6 +59,13 @@
       forms.add(w.slice(0, -1) + "ies");
       forms.add(w.slice(0, -1) + "ied");
     }
+    if (/[bcdfgklmnprstz]$/.test(w) && w.length >= 2) {
+      forms.add(w + w.slice(-1) + "ed");
+      forms.add(w + w.slice(-1) + "ing");
+    }
+    if (w.endsWith("f")) forms.add(w.slice(0, -1) + "ves");
+    if (w.endsWith("fe")) forms.add(w.slice(0, -2) + "ves");
+    if (w === "overcome") forms.add("overcame");
     const list = Array.from(forms).sort((a, b) => b.length - a.length);
     const re = new RegExp("\\b(" + list.map(f => f.replace(/[.*+?^\x24{}()|[\]\\]/g, "\\$&")).join("|") + ")\\b", "gi");
     return example.replace(re, (m) => m.charAt(0) + "_".repeat(Math.max(1, m.length - 1)));
@@ -127,9 +134,9 @@
       box.items.push(u);
     });
     let html = "";
-    groups.forEach(g => {
-      html += "<div class='unit-group' data-group='" + esc(g.name) + "'><div class='pick-head'><h3>" + esc(g.name) + "</h3>" +
-        "<button type='button' class='smallbtn ghost group-toggle' data-group='" + esc(g.name) + "'>이 묶음 전체 선택</button></div><div class='checks'>";
+    groups.forEach((g, gi) => {
+      html += "<div class='unit-group' data-group='" + esc(g.name) + "'><div class='pick-head'><h3><button type='button' class='group-fold' aria-expanded='true' aria-controls='unit-group-" + gi + "'><span class='fold-arrow' aria-hidden='true'>▾</span><span>" + esc(g.name) + "</span><small class='group-count'></small></button></h3>" +
+        "<button type='button' class='smallbtn ghost group-toggle' data-group='" + esc(g.name) + "'>이 묶음 전체 선택</button></div><div class='checks' id='unit-group-" + gi + "'>";
       g.items.forEach(u => {
         if (u.kind === "unit") {
           html += "<label class='check'><input type='checkbox' name='unit' data-group='" + esc(g.name) + "' value='" + esc(u.id) + "'><span>" + esc(u.label) + "<small>단어 " + (u.words || []).length + "개</small></span></label>";
@@ -140,6 +147,13 @@
       html += "</div></div>";
     });
     unitBox.innerHTML = html;
+    Array.from(unitBox.querySelectorAll("label.check > span")).forEach(span => {
+      const name = document.createElement("span");
+      name.className = "unit-name";
+      const first = span.firstChild;
+      span.insertBefore(name, first);
+      name.appendChild(first);
+    });
 
     function passLabel(u) {
       const n = S.countPassed(u.id, (u.words || []).map(w => w.word));
@@ -150,7 +164,7 @@
       const u = byId(inp.value);
       if (!u || u.kind !== "unit") return;
       const sm = lab.querySelector("small");
-      if (sm) sm.textContent=""; sm.append(document.createTextNode("단어 " + (u.words || []).length + "개")); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
+      if (sm) sm.textContent=""; const wc=document.createElement("span"); wc.className="word-count"; wc.textContent="단어 "+(u.words || []).length+"개"; sm.append(wc); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
     });
 
     modeBox.innerHTML =
@@ -165,11 +179,6 @@
       "<label class='check'><input type='checkbox' name='writeDir' value='en2en' checked><span>영어 뜻→영어단어</span></label>" +
       "</div>" +
       "<label class='check mode-check'><input type='radio' name='stage' value='book'><span>책 문제<small>책 연습 문제를 골라서 풀어요</small></span></label>";
-
-    const sc = $("shortcuts");
-    if (sc) {
-      sc.innerHTML = ALL.map(u => "<a class='chip' href='index.html?units=" + encodeURIComponent(u.id) + (u.kind !== "unit" ? "&mode=book" : "") + "'>" + esc(u.label) + "</a>").join("");
-    }
 
     const unitInputs = () => Array.from(document.querySelectorAll("input[name=unit]"));
     const modeInputs = () => Array.from(document.querySelectorAll("input[name=stage]"));
@@ -220,6 +229,10 @@
         btn.textContent = items.length && items.every(i => i.checked) ? "이 묶음 전체 해제" : "이 묶음 전체 선택";
         btn.disabled = items.length === 0;
       });
+      Array.from(unitBox.querySelectorAll(".unit-group")).forEach(box => {
+        const count = box.querySelectorAll("input[name=unit]:checked").length;
+        box.querySelector(".group-count").textContent = count ? count + "개 선택" : "";
+      });
       $("orderRow").classList.toggle("hidden", !book);
       const chosen = unitInputs().filter(i => i.checked).map(i => i.value);
       const wordUnits = chosen.filter(id => byId(id) && byId(id).kind === "unit");
@@ -241,7 +254,7 @@
         const u = byId(inp.value);
         if (!u || u.kind !== "unit") return;
         const sm = inp.closest("label").querySelector("small");
-        if (sm) sm.textContent=""; sm.append(document.createTextNode("단어 " + (u.words || []).length + "개")); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
+        if (sm) sm.textContent=""; const wc=document.createElement("span"); wc.className="word-count"; wc.textContent="단어 "+(u.words || []).length+"개"; sm.append(wc); const pc=document.createElement("span"); pc.className="pass-count"; pc.textContent=passLabel(u); sm.append(pc);
       });
       Array.from(modeBox.querySelectorAll(".mode-check")).forEach(lab => {
         lab.classList.toggle("selected", lab.querySelector("input").checked);
@@ -293,6 +306,19 @@
       }
       else if (ids.length && ids.every(id => byId(id) && byId(id).kind !== "unit")) modeInputs().forEach(i => { i.checked = i.value === "book"; });
     }
+
+    const groupBoxes = Array.from(unitBox.querySelectorAll(".unit-group"));
+    function setFold(box, open) {
+      box.querySelector(".checks").classList.toggle("hidden", !open);
+      box.querySelector(".group-fold").setAttribute("aria-expanded", open ? "true" : "false");
+    }
+    const anyChosen = unitInputs().some(i => i.checked);
+    groupBoxes.forEach((box, gi) => {
+      setFold(box, anyChosen ? !!box.querySelector("input[name=unit]:checked") : gi === 0);
+      box.querySelector(".group-fold").onclick = () => {
+        setFold(box, box.querySelector(".group-fold").getAttribute("aria-expanded") !== "true");
+      };
+    });
 
     unitInputs().forEach(i => { i.addEventListener("change", refresh); });
     modeInputs().forEach(i => { i.addEventListener("change", refresh); });
@@ -1140,6 +1166,68 @@
       return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
     }
 
+    const openRecords = new Set(["group-0"]);
+    function compactRecords() {
+      function fold(key, title, mini, cls) {
+        const d = document.createElement("details");
+        d.className = cls;
+        d.setAttribute("data-rec", key);
+        d.open = openRecords.has(key);
+        const sm = document.createElement("summary");
+        const t = document.createElement("span");
+        t.className = "rec-title"; t.textContent = title;
+        const m = document.createElement("span");
+        m.className = "rec-mini"; m.textContent = mini;
+        sm.append(t, m); d.append(sm);
+        d.addEventListener("toggle", () => {
+          if (!d.isConnected) return;
+          if (d.open) openRecords.add(key); else openRecords.delete(key);
+        });
+        return d;
+      }
+      const recent = $("recentTests");
+      if (recent) {
+        const h = recent.querySelector("h2");
+        const n = recent.querySelectorAll(".test-list li").length;
+        const d = fold("recent", "최근 테스트", n + "개", "rec-detail");
+        h.remove();
+        while (recent.firstChild) d.appendChild(recent.firstChild);
+        recent.appendChild(d);
+      }
+      const groups = new Map();
+      Array.from(root.querySelectorAll("section.rec-unit")).forEach(sec => {
+        const u = byId(sec.getAttribute("data-unit"));
+        if (!u) return;
+        let name = "기타";
+        if (u.group) name = String(u.group);
+        else {
+          const n = parseInt(u.kind === "unit" ? u.id : (u.covers || ""), 10);
+          if (n) { const start = Math.floor((n - 1) / 10) * 10 + 1; name = start + "-" + (start + 9); }
+        }
+        if (!groups.has(name)) {
+          const g = fold("group-" + groups.size, "Unit " + name, "", "card rec-group");
+          g.setAttribute("data-group", name);
+          groups.set(name, g);
+          root.appendChild(g);
+        }
+        const head = sec.querySelector(".pick-head");
+        const h2 = head.querySelector("h2");
+        h2.remove();
+        head.classList.add("rec-reset");
+        let mini = "책 문제";
+        if (u.kind === "unit") {
+          mini = "쓰기 가능 " + S.countPassed(u.id, (u.words || []).map(w => w.word)) + "/" + (u.words || []).length;
+          const p = Array.from(sec.children).find(e => e.tagName === "P" && e.textContent.indexOf("쓰기 가능") === 0);
+          if (p) p.remove();
+        }
+        const d = fold("unit:" + u.id, u.label, mini, "rec-detail");
+        while (sec.firstChild) d.appendChild(sec.firstChild);
+        sec.classList.remove("card");
+        sec.appendChild(d);
+        groups.get(name).appendChild(sec);
+      });
+    }
+
     function render() {
       const blob = S.getBlob();
       let html = "<p class='sub'>이름: " + esc(blob.learner || "세연") + (blob.updatedAt ? " · 마지막 기록 " + esc(fmtTime(blob.updatedAt)) : "") + "</p>";
@@ -1219,6 +1307,7 @@
         html += "</section>";
       });
       root.innerHTML = html;
+      compactRecords();
 
       $("sortBtn").onclick = () => { sortWrong = !sortWrong; render(); };
       $("resetAll").onclick = () => {
