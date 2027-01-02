@@ -11,7 +11,7 @@
 import { getStore } from "@netlify/blobs";
 
 const DEFAULT_LEARNER = "세연";
-const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en"];
+const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en", "sentence"];
 const MAX_BYTES = 200 * 1024;
 
 function json(obj, status = 200) {
