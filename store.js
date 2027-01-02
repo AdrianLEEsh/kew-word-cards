@@ -79,7 +79,7 @@
 
   const BLOB_KEY = "kew-cards-records-v2";
   const LEARNER_KEY = "kew-cards-learner";
-  const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en"];
+  const CARD_MODES = ["ko2en", "en2en", "en2ko", "readKo2en", "sentence"];
 
   function now() { return new Date().toISOString(); }
   function learnerName() {

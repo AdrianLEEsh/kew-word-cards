@@ -6,6 +6,7 @@
   const TIMER = {
     write: { base: 4, perLetter: 0.8, perReadWord: 0.4, min: 6 },   // 한글뜻→영어단어, 영어 뜻→영어단어
     speak: { base: 3, perSyllable: 0.3, min: 4, max: 10 },          // 영어단어→한글뜻
+    sentence: { base: 4, perReadWord: 0.35, min: 6, max: 15 },    // 문장 적용: 말하기 시간만
     speeds: { slow: 1.2, normal: 1, fast: 0.75 }                     // 느리게 / 보통 / 빠르게
   };
   const ANSWER_SCREEN_SECONDS = 4; // 정답 화면을 보여 주는 시간. 속도 설정과 상관없이 4초
@@ -27,9 +28,10 @@
     en2en: "영어 뜻→영어단어",
     en2ko: "영어단어→한글뜻",
     readKo2en: "한글뜻→영어단어",
+    sentence: "영어 뜻→영어단어",
     book: "책 문제"
   };
-  const STAGES = { read: "읽기", write: "쓰기", book: "책 문제" };
+  const STAGES = { read: "읽기", sentence: "문장 적용", write: "쓰기", book: "책 문제" };
 
   const $ = (id) => document.getElementById(id);
   function esc(s) {
@@ -99,6 +101,9 @@
       t = Math.min(TIMER.speak.max, Math.max(TIMER.speak.min, Math.ceil(TIMER.speak.base + TIMER.speak.perSyllable * letterCount(w.word))));
     } else if (m === "ko2en") {
       t = Math.max(TIMER.write.min, Math.ceil(TIMER.write.base + TIMER.write.perLetter * letterCount(w.word)));
+    } else if (m === "sentence") {
+      const words = readWordCount(w.en) + readWordCount(blankExample(w.example, w.word));
+      t = Math.min(TIMER.sentence.max, Math.max(TIMER.sentence.min, TIMER.sentence.base + TIMER.sentence.perReadWord * words));
     } else if (m === "en2en") {
       const words = readWordCount(w.en) + readWordCount(blankExample(w.example, w.word));
       t = Math.max(TIMER.write.min, Math.ceil(TIMER.write.base + TIMER.write.perLetter * letterCount(w.word) + TIMER.write.perReadWord * words));
@@ -173,6 +178,7 @@
       "<label class='check'><input type='checkbox' name='readDir' value='en2ko' checked><span>영어단어→한글뜻</span></label>" +
       "<label class='check'><input type='checkbox' name='readDir' value='ko2en' checked><span>한글뜻→영어단어</span></label>" +
       "</div>" +
+      "<label class='check mode-check'><input type='radio' name='stage' value='sentence'><span>문장 적용<small>영어 뜻과 예문을 보고 영어 단어를 말해요</small></span></label>" +
       "<label class='check mode-check'><input type='radio' name='stage' value='write'><span>쓰기<small>종이에 영어 단어를 써요. 읽기를 통과한 단어만 나와요</small></span></label>" +
       "<div class='subchecks' id='writeDirs'>" +
       "<label class='check'><input type='checkbox' name='writeDir' value='ko2en' checked><span>한글뜻→영어단어</span></label>" +
@@ -188,6 +194,7 @@
       const st = currentStage();
       if (st === "book") return ["book"];
       if (st === "read") return checkedDirs("readDir").map(d => d === "ko2en" ? "readKo2en" : "en2ko");
+      if (st === "sentence") return ["sentence"];
       if (st === "write") return checkedDirs("writeDir");
       return [];
     };
@@ -261,7 +268,7 @@
       });
       $("readDirs").classList.toggle("hidden", stage !== "read");
       $("writeDirs").classList.toggle("hidden", stage !== "write");
-      const chosenLabel = stage === "book" ? STAGES.book : (STAGES[stage] + " · " + modes.map(m => MODES[m]).join(", "));
+      const chosenLabel = stage === "book" || stage === "sentence" ? STAGES[stage] : (STAGES[stage] + " · " + modes.map(m => MODES[m]).join(", "));
       $("selMsg").textContent = msg || ("선택: " + chosen.map(id => byId(id).label).join(", ") + " · " + chosenLabel);
       saveSel();
     }
@@ -274,6 +281,7 @@
       let stage = sel.stage;
       if (!stage) {
         if (savedModes.indexOf("book") >= 0) stage = "book";
+        else if (savedModes.indexOf("sentence") >= 0) stage = "sentence";
         else if (savedModes.indexOf("readKo2en") >= 0 || (savedModes.indexOf("en2ko") >= 0 && savedModes.indexOf("ko2en") < 0 && savedModes.indexOf("en2en") < 0)) stage = "read";
         else if (savedModes.some(m => m === "ko2en" || m === "en2en" || m === "en2ko")) stage = "write";
       }
@@ -300,6 +308,7 @@
         const qm = q.get("mode").split(",").map(x => x.trim()).filter(x => MODES[x] || STAGES[x]);
         if (qm.length) {
           const st = qm.indexOf("book") >= 0 ? "book" :
+            qm.indexOf("sentence") >= 0 ? "sentence" :
             (qm.indexOf("read") >= 0 || qm.indexOf("readKo2en") >= 0 || (qm.indexOf("en2ko") >= 0 && qm.indexOf("ko2en") < 0 && qm.indexOf("en2en") < 0) ? "read" : "write");
           modeInputs().forEach(i => { i.checked = i.value === st; });
         }
@@ -382,7 +391,8 @@
       mode = "book";
     } else {
       if (!stage) {
-        if (requested.indexOf("readKo2en") >= 0) stage = "read";
+        if (requested.indexOf("sentence") >= 0) stage = "sentence";
+        else if (requested.indexOf("readKo2en") >= 0) stage = "read";
         else if (requested.indexOf("en2ko") >= 0 && requested.indexOf("ko2en") < 0 && requested.indexOf("en2en") < 0) stage = "read";
         else stage = "write";
       }
@@ -390,6 +400,8 @@
         if (requested.indexOf("en2ko") >= 0) cardModes.push("en2ko");
         if (requested.indexOf("readKo2en") >= 0 || requested.indexOf("ko2en") >= 0) cardModes.push("readKo2en");
         if (!cardModes.length) cardModes = ["en2ko", "readKo2en"];
+      } else if (stage === "sentence") {
+        cardModes = ["sentence"];
       } else {
         stage = "write";
         ["ko2en", "en2en"].forEach(m => { if (requested.indexOf(m) >= 0) cardModes.push(m); });
@@ -412,7 +424,7 @@
     if (mode !== "book") selected = selected.filter(u => u.kind === "unit");
     mixed = selected.length > 1;
     $("studyTitle").textContent = selected.map(u => u.label).join(" + ");
-    const modeLabel = mode === "book" ? MODES.book : (STAGES[stage] + " · " + cardModes.map(m => MODES[m]).join(", "));
+    const modeLabel = mode === "book" ? MODES.book : mode === "sentence" ? STAGES.sentence : (STAGES[stage] + " · " + cardModes.map(m => MODES[m]).join(", "));
     $("studySub").textContent = modeLabel;
     document.title = selected.map(u => u.label).join(", ") + " · " + modeLabel + " · KEW 단어카드";
 
@@ -750,7 +762,7 @@
     } else if (cm === "readKo2en") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.ko) + "</div>";
-    } else if (cm === "en2en") {
+    } else if (cm === "en2en" || cm === "sentence") {
       html += "<div class='pos'>" + esc(w.pos) + "</div>";
       html += "<div class='prompt'>" + esc(w.en) + "</div>";
       html += "<div class='example'>" + esc(blankExample(w.example, w.word)) + "</div>";
@@ -1295,7 +1307,7 @@
   function initRecords() {
     const root = $("recordsRoot");
     let sortWrong = true;
-    const cardModes = ["en2ko", "readKo2en", "ko2en", "en2en"];
+    const cardModes = ["en2ko", "readKo2en", "sentence", "ko2en", "en2en"];
 
     function fmtScore(x) { return x ? x.score + " / " + x.total : "-"; }
     function fmtTime(t) {
@@ -1379,8 +1391,8 @@
         html += "<ul class='test-list'>";
         tests.forEach(t => {
           const units = (t.unitLabels || t.units || []).join(", ");
-          const inferred = t.stageLabel || ((t.modes || []).indexOf("readKo2en") >= 0 || ((t.modes || []).indexOf("en2ko") >= 0 && (t.modes || []).indexOf("ko2en") < 0 && (t.modes || []).indexOf("en2en") < 0) ? "읽기" : "쓰기");
-          const modes = inferred + " · " + (t.modes || []).map(m => MODES[m] || m).join(", ");
+          const inferred = t.stageLabel || ((t.modes || []).indexOf("sentence") >= 0 ? "문장 적용" : (t.modes || []).indexOf("readKo2en") >= 0 || ((t.modes || []).indexOf("en2ko") >= 0 && (t.modes || []).indexOf("ko2en") < 0 && (t.modes || []).indexOf("en2en") < 0) ? "읽기" : "쓰기");
+          const modes = (t.stage === "sentence" || (t.modes || []).indexOf("sentence") >= 0) ? "문장 적용" : inferred + " · " + (t.modes || []).map(m => MODES[m] || m).join(", ");
           const missed = (t.missed || []).map(m => m.word + " " + m.ko).join(", ");
           html += "<li><div><b>" + esc(fmtTime(t.at)) + "</b> · " + esc(units) + " · " + esc(modes) + "</div>";
           const score = testOutcome(t);
@@ -1398,7 +1410,7 @@
         if (u.kind === "unit") {
           const passedN = S.countPassed(u.id, (u.words || []).map(w => w.word));
           html += "<p class='sub'>쓰기 가능 " + passedN + "/" + (u.words || []).length + "</p>";
-          [["읽기", ["en2ko", "readKo2en"]], ["쓰기", ["ko2en", "en2en"]]].forEach(group => {
+          [["읽기", ["en2ko", "readKo2en"]], ["문장 적용", ["sentence"]], ["쓰기", ["ko2en", "en2en"]]].forEach(group => {
             html += "<h3 class='stage-head'>" + group[0] + "</h3>";
             group[1].forEach(m => {
               const st = S.getCardUnit(u.id, m);
